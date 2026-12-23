@@ -1,0 +1,13 @@
+.env
+node_modules/
+*.log
+logs/
+*.bak*
+dist/
+out/
+release/
+.superpowers/
+*.tsbuildinfo
+/apps/desktop/adblock/
+# The key that signs releases never belongs here
+*.pem

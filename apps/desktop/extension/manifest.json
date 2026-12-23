@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Browser Manager Agent",
+  "version": "1.0.0",
+  "description": "Lets an AI agent that you allowed in Browser Manager work in this Chrome profile. Talks only to this computer.",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "alarms",
+    "debugger"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Browser Manager Agent",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlYt/49b4QTQ6o3MFDWWxZ6HrGtGenlcpRJNDaUhwLz7VUNNaxX/GGs5Ip13wNMG30AIwPfVfrYUhaGnYl5hASUj/OyNo0ZcgOEDkzYszNufOMjR9SHb2c2h5BTE54hj+He8xPMuQerzVr1T/MWxOjWM7NJ1Hlhx0pZxyEylTojjj2i8gNa2ncSfoU0d+T2CkjoAh1YhW5JvJEtUgvVk/3uJ2YDxobWteI0d3SQKxiIrjAGoGNyI7suroe2ptQDzMHy41TxI1NkQYScPn6wXVUiTGL+OZjY2DtwAwplCJeUwsVz5BAqm2qZU3Mkp3ty+70uB41aqIQwadPlHUxRud+QIDAQAB"
+}

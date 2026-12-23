@@ -1,0 +1,75 @@
+{
+  "name": "@browser-manager/desktop",
+  "productName": "Browser Manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "main": "out/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "exe": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron-builder": "^26.18.0"
+  },
+  "description": "Many Chrome profiles, notes and passwords in one place",
+  "author": "Browser Manager contributors",
+  "build": {
+    "appId": "dev.browsermanager.app",
+    "productName": "Browser Manager",
+    "copyright": "Browser Manager contributors, MIT",
+    "files": [
+      "out/**",
+      "adblock/**"
+    ],
+    "extraFiles": [
+      {
+        "from": "../../LICENSE",
+        "to": "LICENSE.txt"
+      },
+      {
+        "from": "../../NOTICE",
+        "to": "NOTICE.txt"
+      }
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "electronLanguages": [
+      "en-US",
+      "ru",
+      "uk",
+      "ro"
+    ],
+    "npmRebuild": false,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "portable": {
+      "artifactName": "BrowserManager-Portable-${version}.exe",
+      "unpackDirName": true
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "BrowserManager-Setup-${version}.exe",
+      "deleteAppDataOnUninstall": false,
+      "differentialPackage": false,
+      "shortcutName": "Browser Manager"
+    }
+  },
+  "dependencies": {
+    "koffi": "^3.5.1"
+  }
+}

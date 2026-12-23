@@ -1,0 +1,29 @@
+{
+  "name": "browser-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/core && tsc -p apps/desktop && tsc -p apps/ui",
+    "build": "npm run build -w @browser-manager/ui && npm run build -w @browser-manager/desktop",
+    "smoke": "npm run build && node apps/desktop/test/smoke.mjs",
+    "check-clean": "node scripts/check-clean.mjs",
+    "exe": "npm run build && npm run exe -w @browser-manager/desktop"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
