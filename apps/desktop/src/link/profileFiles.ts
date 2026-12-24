@@ -1,8 +1,9 @@
 import { createReadStream } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AppError } from "@browser-manager/core";
 import type { Dpapi } from "../chrome/dpapi.ts";
+import { walk } from "../walk.ts";
 
 /** What makes a profile itself: sign-ins, bookmarks, extensions, data of sites. Everything else Chrome builds again. */
 const FILES = ["Bookmarks", "Login Data", "Login Data For Account", "Web Data", "Preferences", "Secure Preferences", "History", "Favicons", "Top Sites", "Shortcuts", "Extension Cookies", "Google Profile Picture.png"];
@@ -33,9 +34,9 @@ export async function profileEntries(root: string, id: number, dpapi: Dpapi): Pr
   for (const name of FILES) for (const tail of ["", "-journal", "-wal"]) await add(`Default/${name}${tail}`);
   for (const folder of FOLDERS) {
     const top = join(root, "Default", folder);
-    for (const e of await readdir(top, { recursive: true, withFileTypes: true }).catch(absent([]))) {
-      if (e.isFile()) await add(join("Default", folder, e.parentPath.slice(top.length), e.name).replaceAll("\\", "/"));
-    }
+    const names: string[] = [];
+    await (async () => { for await (const name of walk(top)) names.push(name); })().catch(absent(undefined));
+    for (const name of names) await add(`Default/${folder}/${name}`);
   }
   const text = await readFile(join(root, "Local State"), "utf8").catch(absent("null"));
   const unusable = <T>(work: () => T): T => { try { return work(); } catch (e) { throw new AppError("damaged", (e as Error).message); } };

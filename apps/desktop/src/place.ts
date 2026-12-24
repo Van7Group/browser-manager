@@ -4,6 +4,7 @@ import { cp, lstat, open, readdir, rename, rm, statfs } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { AppError, type Place } from "@browser-manager/core";
 import { writeSafely } from "./safely.ts";
+import { walk } from "./walk.ts";
 
 /** Lies inside the folder with profiles and proves that it is the right one, not another disk under the same letter. */
 export const MARK = "browser-manager.json";
@@ -170,10 +171,7 @@ export type PlaceKeeper = ReturnType<typeof openPlace>;
 const total = (files: Map<string, number>) => [...files.values()].reduce((a, b) => a + b, 0);
 async function sizes(root: string): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-    const path = join(entry.parentPath, entry.name);
-    if (entry.isFile()) out.set(relative(root, path), (await lstat(path).catch(() => ({ size: 0 }))).size);
-  }
+  for await (const name of walk(root)) out.set(name, (await lstat(join(root, name)).catch(() => ({ size: 0 }))).size);
   return out;
 }
 
