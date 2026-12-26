@@ -1,6 +1,6 @@
 export type ErrorCode = "not-found" | "note-clear-confirm" | "secrets-locked" | "newer-data" | "invalid"
   | "chrome-missing" | "chrome-failed" | "chrome-asks" | "profile-open" | "folder-missing" | "move-failed" | "no-space" | "port-busy" | "moving"
-  | "damaged" | "folder-known" | "folder-bad" | "other-home" | "code-wrong" | "code-over" | "other-offline" | "files-away" | "failed" | "update-bad" | "offline";
+  | "damaged" | "folder-known" | "folder-bad" | "data-here" | "other-home" | "code-wrong" | "code-over" | "other-offline" | "files-away" | "failed" | "update-bad" | "offline";
 
 export class AppError extends Error {
   code: ErrorCode;
@@ -156,6 +156,9 @@ export interface Place {
   left: string | null;
 }
 
+/** A folder of Chrome that belongs to no profile any more. The name is what Chrome remembers, it may be empty. */
+export interface OldFolder { id: number; name: string; used: number }
+
 export interface AgentsState {
   on: boolean;
   /** null: nothing listens. */
@@ -163,8 +166,11 @@ export interface AgentsState {
   error: ErrorCode | null;
   extension: boolean;
   api: boolean;
+  /** Profiles that agents keep for themselves. */
+  kept: number[];
 }
-export type AgentsChange = Partial<Pick<AgentsState, "on" | "extension" | "api">>;
+/** `free` lets other agents use every kept profile. */
+export type AgentsChange = Partial<Pick<AgentsState, "on" | "extension" | "api">> & { free?: boolean };
 
 export interface UpdateState {
   /** This build knows where its releases are. */
@@ -173,6 +179,8 @@ export interface UpdateState {
   /** False: a portable copy, it is replaced by hand. */
   installed: boolean;
   latest: { version: string; notes: string } | null;
+  /** How much of it is downloaded, in percent. null: nothing is coming now. */
+  progress: number | null;
 }
 
 export interface LinkDevice { id: string; name: string; online: boolean }
@@ -204,7 +212,8 @@ export interface LinkState {
 
 /** What depends on this computer rather than on the stored data: Chrome, disks and Windows. */
 export interface Desktop {
-  openProfile(id: number): Promise<void>;
+  /** `anew`: although its files stayed on a computer that is not connected any more. */
+  openProfile(id: number, anew?: boolean): Promise<void>;
   closeProfile(id: number): Promise<void>;
   running(): Promise<RunningProfile[]>;
   /** Google pictures of profiles as data URLs. */
@@ -212,6 +221,12 @@ export interface Desktop {
   place(): Promise<Place>;
   /** Asks for a folder and moves the profiles there. `fresh` starts an empty one when the old is lost. `back` goes to the former profiles found in the folder chosen last. False: nothing was chosen. */
   movePlace(opts?: { fresh?: boolean; back?: boolean }): Promise<boolean>;
+  /** Asks where and writes lists, notes and encrypted passwords into one file. False: nothing was chosen. */
+  saveCopy(): Promise<boolean>;
+  /** Folders of Chrome that stayed after their profiles were deleted. */
+  oldFolders(): Promise<OldFolder[]>;
+  /** One of them goes to the recycle bin. */
+  trashFolder(id: number): Promise<void>;
   /** null: this copy cannot start with Windows. */
   autostart(): Promise<boolean | null>;
   setAutostart(on: boolean): Promise<void>;
@@ -230,6 +245,8 @@ export interface Desktop {
   checkUpdate(): Promise<UpdateState>;
   /** An installed program updates itself, for a portable one the page of the release opens. */
   installUpdate(): Promise<void>;
+  /** Into the clipboard for a minute, past the history of Windows. */
+  copySecret(text: string): Promise<void>;
   onRunning(cb: (list: RunningProfile[]) => void): () => void;
   link(): Promise<LinkState>;
   /** Opens this computer for one more by a new code. */

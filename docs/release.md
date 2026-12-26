@@ -8,8 +8,8 @@ Once, before the first release:
 
 Every time:
 
-1. Raise `version` in `package.json` and `apps/desktop/package.json`.
+1. Raise `version` in `package.json` and `apps/desktop/package.json`. The program shows the second one.
 2. `npm test`, `npm run typecheck`, `npm run check-clean`, then `npm run exe`.
 3. Check the built program: `BM_EXE=<file> node apps/desktop/test/smoke.mjs`.
 4. `node scripts/release-sign.mjs apps/desktop/release/BrowserManager-Setup-<version>.exe <key file> "<what is new>"`.
-5. Publish both programs together with `latest.json` and `latest.json.sig`. The program looks for updates only in the latest release.
+5. Publish both programs together with `latest.json`, `latest.json.sig` and `SHA256SUMS.txt`. The program looks for updates only in the latest release.

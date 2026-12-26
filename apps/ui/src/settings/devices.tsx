@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LinkState, Workspace } from "@browser-manager/core";
 import { Row } from "../app/parts.tsx";
 import { errorCode, errorText, useApp, type AppState } from "../app/state.tsx";
-import { Modal, useFirstFocus } from "../dialogs/Modal.tsx";
+import { Modal, useFirstFocus, useGuard } from "../dialogs/Modal.tsx";
 import { t } from "../i18n/i18n.ts";
 import { words } from "./words.ts";
 
@@ -54,6 +54,7 @@ export function Join({ close }: { close: () => void }) {
   const [address, setAddress] = useState(""), [code, setCode] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const focus = useFirstFocus<HTMLInputElement>(), waiting = useRef(false);
   waiting.current = busy;
+  useGuard(!busy && (address !== "" || code !== ""));
   useEffect(() => () => void (waiting.current && desktop.linkCancel().catch(() => {})), [desktop]); // the window was closed
   const submit = async () => {
     if (!address.trim() || !code.trim()) return setError(t("link.both"));
@@ -89,6 +90,7 @@ function Address({ close }: { close: () => void }) {
   const { bm: { desktop } } = useApp();
   const [address, setAddress] = useState(""), [error, setError] = useState("");
   const focus = useFirstFocus<HTMLInputElement>();
+  useGuard(address !== "");
   const submit = () => desktop.linkAddress(address).then(close, (e) => setError(linkError(e)));
   return (
     <Modal title={t("link.move")} onSubmit={submit} actions={<><button type="button" className="btn" onClick={close}>{t("cancel")}</button><button className="btn primary">{t("ok.save")}</button></>}>

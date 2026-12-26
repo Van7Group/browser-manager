@@ -11,7 +11,7 @@ import { createLeases, createTools, type Tool } from "../src/agents/tools.ts";
 const KEY = "owner-key-for-tests", SECRET = "extension-secret-for-tests";
 let api: Api, server: AgentServer, tools: Tool[], running: RunningProfile[], apiOn: boolean, log: string[];
 let leases: ReturnType<typeof createLeases>;
-let anna: number, bob: number, mail: string;
+let anna: number, bob: number, mail: string, opening: (id: number) => Promise<void>;
 
 beforeEach(async () => {
   api = createLocalApi(openStore(":memory:"), randomBytes(32));
@@ -21,9 +21,10 @@ beforeEach(async () => {
   await api.setCategoryNote(anna, mail, "note for mail");
   await api.saveCred({ profileId: anna, categoryId: null, label: "vault-label", fields: [{ name: "vault-field", value: "vault-secret", secret: true }] });
   running = []; apiOn = true; log = [];
+  opening = async (id) => void (running = [...running, { id, state: "open" }]);
   const queue = createQueue();
   const desktop = {
-    openProfile: vi.fn(async (id: number) => void (running = [...running, { id, state: "open" as const }])),
+    openProfile: vi.fn((id: number) => opening(id)),
     closeProfile: vi.fn(async (id: number) => void (running = running.filter((r) => r.id !== id))),
     running: async () => running,
   };
@@ -211,4 +212,43 @@ test("an agent that says goodbye lets go of its profiles", async () => {
   expect([await keep(a), await keep(b)]).toEqual([undefined, true]);
   await call("/mcp", "", { "mcp-session-id": a }, "DELETE");
   expect(await keep(b)).toBe(undefined);
+});
+
+test("replacing the note of a profile in a category gives the previous text back", async () => {
+  expect((await tool("sitenote_put", { profile_id: anna, site: mail, note: "new" })).body.result).toEqual({ saved: true, previous: "note for mail" });
+  expect(tools.find((x) => x.name === "sitenote_put")!.description).not.toMatch(/versions/i);
+});
+
+test("a profile that did not open is free for others at once, and the time asked for before stays", async () => {
+  const me = { "x-agent-name": "one" }, other = { "x-agent-name": "two" };
+  opening = async () => { throw new AppError("chrome-failed"); };
+  expect((await tool("profile_open", { id: anna, minutes: 240 }, me)).body.error).toMatch(/chrome-failed/);
+  expect((await tool("profile_lease", { id: anna }, other)).body.ok).toBe(true);
+  expect((await tool("profile_open", { id: anna }, other)).body.ok).toBe(false);
+  expect((await tool("profile_lease", { id: anna }, me)).body.error).toMatch(/another agent/);
+});
+
+test("a person can free the profiles that agents keep", async () => {
+  await tool("profile_lease", { id: anna }, { "x-agent-name": "one" });
+  expect(leases.kept()).toEqual([anna]);
+  leases.clear();
+  expect(leases.kept()).toEqual([]);
+  expect((await tool("profile_lease", { id: anna }, { "x-agent-name": "two" })).body.ok).toBe(true);
+});
+
+const lease = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "sites_list", arguments: {} } };
+test("work through MCP needs a session that was given out here", async () => {
+  expect((await call("/mcp", lease)).status).toBe(400);
+  expect((await call("/mcp", lease, { "mcp-session-id": "made-up" })).status).toBe(404);
+  const session = String((await call("/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: {} })).headers["mcp-session-id"]);
+  expect((await call("/mcp", lease, { "mcp-session-id": session })).status).toBe(200);
+  await call("/mcp", "", { "mcp-session-id": session }, "DELETE");
+  expect((await call("/mcp", lease, { "mcp-session-id": session })).status).toBe(404);
+});
+
+test("a client of the older protocol may send several messages together", async () => {
+  const ping = (id: number) => ({ jsonrpc: "2.0", id, method: "ping" });
+  expect((await call("/mcp", [ping(1), { jsonrpc: "2.0", method: "notifications/initialized" }, ping(2)])).body).toEqual([1, 2].map((id) => ({ jsonrpc: "2.0", id, result: {} })));
+  expect((await call("/mcp", [{ jsonrpc: "2.0", method: "notifications/initialized" }])).status).toBe(202);
+  expect((await call("/mcp", [])).status).toBe(400);
 });

@@ -20,3 +20,14 @@ test("hides a password however the page writes its type, also after the page sho
   expect(values()).not.toMatch(/hunter2|4111/);
   expect(values()).toContain("Odesa");
 });
+
+test("says when a long page was cut", () => {
+  document.body.innerHTML = "<button>x</button>".repeat(300);
+  expect([page.snapshot().truncated, page.snapshot().elements.length]).toEqual([true, 250]);
+  document.body.innerHTML = "<button>x</button>";
+  expect(page.snapshot().truncated).toBe(undefined);
+  Object.defineProperty(document.body, "innerText", { value: "x".repeat(20_001), configurable: true });
+  expect([page.text().truncated, page.text().text.length]).toEqual([true, 20_000]);
+  Object.defineProperty(document.body, "innerText", { value: "short", configurable: true });
+  expect(page.text().truncated).toBe(undefined);
+});

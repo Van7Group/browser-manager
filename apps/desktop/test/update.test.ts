@@ -70,3 +70,34 @@ test("without a repository the network is not touched", async () => {
 test("no internet is told apart from a bad file", async () => {
   await expect(make({ get: async () => { throw new TypeError("fetch failed"); } }).check()).rejects.toMatchObject({ code: "offline" });
 });
+
+const drip = (parts: number, pause: number, stop = false) => (async (url: string | URL | Request) => {
+  if (!String(url).endsWith(".exe")) return get(url);
+  const size = Math.ceil(setup.length / parts);
+  return new Response(new ReadableStream({ async start(c) {
+    for (let i = 0; i < parts; i++) {
+      if (stop && i) return;
+      await new Promise((r) => setTimeout(r, pause));
+      try { c.enqueue(new Uint8Array(setup.subarray(i * size, (i + 1) * size))); } catch { return; }
+    }
+    c.close();
+  } }));
+}) as typeof fetch;
+test("a slow download goes on as long as something comes, and tells how much is here", async () => {
+  run.mockClear();
+  const updates = make({ get: drip(10, 40), silence: 200 }), seen = new Set<number | null>();
+  await updates.check();
+  expect(updates.state().progress).toBe(null);
+  const timer = setInterval(() => seen.add(updates.state().progress), 10);
+  await updates.install();
+  clearInterval(timer);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect([...seen].filter((n) => n! > 0 && n! < 100).length).toBeGreaterThan(3);
+  expect(updates.state().progress).toBe(null);
+});
+
+test("a download that fell silent ends", async () => {
+  const updates = make({ get: drip(10, 5, true), silence: 100 });
+  await updates.check();
+  await expect(updates.install()).rejects.toMatchObject({ code: "offline" });
+}, 3000);

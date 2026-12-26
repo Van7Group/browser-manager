@@ -43,15 +43,19 @@ export interface LinkDeps {
   dir: string;
   name: string;
   key(): Buffer | null;
+  /** The key is on the disk. On the very first start Windows needs some seconds for it. */
+  ready?(): Promise<void>;
   share: Share;
   dpapi: Dpapi;
   place(): string;
   /** One look at the processes, then answers about any profile. */
   used(): (id: number) => boolean;
   hold<T>(id: number, work: () => Promise<T>): Promise<T>;
+  /** Somebody waits for this profile to open: sending it can go on later. */
+  awaited?(id: number): boolean;
   /** Data of other computers has changed here. */
   changed(): void;
-  gone(ids: number[]): void;
+  gone(ids: number[]): unknown;
   /** How long to wait for the present home to hand a workspace over. */
   patience?: number;
   port?: number;
@@ -230,7 +234,8 @@ export function createLink(deps: LinkDeps) {
   }
   /** On the listening computer: `to` wants to be the home. Only the present home can agree, unless it is silent and a person decided so. */
   async function move(uid: string, to: string, force: boolean): Promise<void> {
-    const homeNow = () => { const m = markFor(uid); if (!m) throw new AppError("not-found", "workspace"); return m.home; };
+    const homeNow = () => share.home(uid);
+    if (!markFor(uid)) throw new AppError("not-found", "workspace");
     const home = homeNow();
     if (home === to) return;
     if (home === open.id) {
@@ -417,25 +422,29 @@ export function createLink(deps: LinkDeps) {
     const root = join(deps.place(), String(p.id));
     if (deps.used()(p.id)) return; // when it is closed
     if (!existsSync(root)) return clean();
+    let gave = false;
+    const step = () => { if (ended || deps.awaited?.(p.id)) { gave = true; throw new AppError("profile-open", "it is needed now"); } };
+    const slowly = async function* (source: AsyncIterable<Buffer>) { for await (const part of source) { step(); yield part; } };
     await deps.hold(p.id, async () => {
       if (deps.used()(p.id)) return;
-      const stamp = stamps.get(uid), { manifest, read } = await describe(root, dpapi);
+      const stamp = stamps.get(uid), { manifest, read } = await describe(root, dpapi, step);
       await connected(async (to) => {
         const lack = new Set<string>(await callJson(to, "POST", `/files/${uid}`, { body: manifest }));
         for (const f of manifest.files) {
           if (!lack.delete(f.hash)) continue;
-          await callJson(to, "PUT", `/files/${uid}/${f.hash}`, { stream: read(f.hash), size: f.size, wait: 10 * 60_000, name: f.name === "chrome.key" ? "key" : "file" });
+          step();
+          await callJson(to, "PUT", `/files/${uid}/${f.hash}`, { stream: slowly(read(f.hash)), size: f.size, wait: 10 * 60_000, name: f.name === "chrome.key" ? "key" : "file" });
         }
         await callJson(to, "POST", `/done/${uid}`, { body: manifest, wait: 120_000 });
       });
       change({ stored: plus(open.stored, [uid]) });
       if (stamps.get(uid) === stamp) clean();
-    });
+    }).catch((e) => { if (!gave) throw e; }); // it stays in the list and goes when it is closed
   }
   let sending: Promise<void> | null = null;
   const upload = () => (sending ??= (async () => {
     for (const uid of [...open.dirty]) {
-      if (!deps.key() || !unseal().host) return;
+      if (ended || !deps.key() || !unseal().host) return;
       try {
         await send(uid);
       } catch (e) {
@@ -447,7 +456,15 @@ export function createLink(deps: LinkDeps) {
     }
   })().finally(() => (sending = null)));
 
-  async function sync(): Promise<void> {
+  let ended = false;
+  const going = new Set<Promise<unknown>>();
+  function sync(): Promise<void> {
+    if (ended) return Promise.resolve();
+    const work = syncNow().finally(() => going.delete(work));
+    going.add(work);
+    return work;
+  }
+  async function syncNow(): Promise<void> {
     if (!deps.key() || !unseal().host) return tell();
     let problem = null as ErrorCode | null;
     const note = (e: unknown) => {
@@ -455,7 +472,7 @@ export function createLink(deps: LinkDeps) {
       if (!(e instanceof AppError)) console.error("link:", (e as Error).message);
     };
     await pulse().catch(note);
-    if (problem !== "offline" && open.dirty.length) {
+    if (problem !== "offline" && !ended && open.dirty.length) {
       await upload().catch(note);
       if (deps.key() && unseal().host) await pulse().catch(note);
     }
@@ -495,6 +512,7 @@ export function createLink(deps: LinkDeps) {
     id: () => open.id,
     onChange(cb: (s: LinkState) => void) { listeners.add(cb); return () => void listeners.delete(cb); },
     async start(): Promise<void> {
+      ended = false;
       clearInterval(timer);
       timer = setInterval(() => void sync(), EVERY);
       timer.unref();
@@ -507,11 +525,15 @@ export function createLink(deps: LinkDeps) {
     },
     async stop(): Promise<void> {
       clearInterval(timer);
-      await server?.close();
+      ended = true;
+      const door = server;
       server = null;
+      const all = Promise.allSettled([door?.close(), ...going, turning, ...fetching.values()]);
+      await Promise.race([all, pause(3000)]); // the data is closed after this; a computer that does not answer is not waited for
     },
     async showCode(): Promise<LinkState> {
       secret();
+      await deps.ready?.();
       if (unseal().host) throw new AppError("invalid", "this computer is connected to another one");
       await serve();
       pairing?.cancel();
@@ -542,14 +564,15 @@ export function createLink(deps: LinkDeps) {
       tell();
     },
     async join(address: string, code: string, every = 1000): Promise<void> {
+      stopped = false; // before the first question: "Cancel" may be pressed while it is on its way
       secret();
+      await deps.ready?.();
       const h = unseal();
       if (h.host || h.devices.length) throw new AppError("invalid", "this computer is linked already");
       const door: Peer = { ...parse(address), id: PAIR, key: PAIR_KEY };
       const me = joinPairing(code, about()), answer = await callJson(door, "POST", "/hello", { body: me.hello });
       const { tag, ticket } = await callJson(door, "POST", "/proof", { body: { id: answer.id, tag: me.check(answer) } });
       const { key, words, about: who } = me.finish(tag), device = deviceOf(who, key);
-      stopped = false;
       waiting = { name: device.name, words };
       tell();
       try {
@@ -599,15 +622,17 @@ export function createLink(deps: LinkDeps) {
       tell();
       if (homeNow() !== open.id) throw new AppError("other-offline", "it did not come");
     },
-    /** Called before Chrome starts. Brings the newest files when they are elsewhere. */
-    async beforeOpen(id: number): Promise<void> {
+    /** Called before Chrome starts. Brings the newest files when they are elsewhere. `anew`: a person does without the files of a computer that is not connected any more. */
+    async beforeOpen(id: number, anew = false): Promise<void> {
       const mine = () => { const p = share.profile(id); if (p.home !== null) throw new AppError("other-home", "this profile opens on another computer"); return p; };
       const { uid } = mine();
       if (deps.key() && unseal().host) {
-        await Promise.race([pulse().catch(() => {}), pause(3000)]); // the home may have been moved a moment ago
+        const asking = pulse().catch(() => {});
+        if (error !== "offline") await Promise.race([asking, pause(3000)]); // the home may have been moved a moment ago
         mine();
         if (open.stored.includes(uid) && !open.fetch.includes(uid) && !existsSync(join(deps.place(), String(id)))) change({ fetch: plus(open.fetch, [uid]) }); // the disk was replaced
       }
+      if (anew && !(deps.key() && unseal().host) && !copyOf(uid)) change({ fetch: minus(open.fetch, [uid]) });
       if (open.fetch.includes(uid)) await bring(id, uid);
       mine();
     },

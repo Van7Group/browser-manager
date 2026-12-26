@@ -2,7 +2,8 @@
 // Nothing is added to a page until an agent asks for it.
 
 export function text() {
-  return { url: location.href, title: document.title, text: (document.body?.innerText ?? "").slice(0, 20_000) };
+  const all = document.body?.innerText ?? "";
+  return { url: location.href, title: document.title, text: all.slice(0, 20_000), ...(all.length > 20_000 && { truncated: true }) };
 }
 
 export function snapshot() {
@@ -15,7 +16,8 @@ export function snapshot() {
     return r.width > 0 && r.height > 0 && css.visibility !== "hidden" && css.display !== "none";
   };
   const all = document.querySelectorAll('a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="textbox"], [tabindex], [contenteditable="true"], [onclick]');
-  const refs = (globalThis.__agentRefs = [...all].filter(seen).slice(0, 250)); // lives in the world of the extension, the page does not see it
+  const shown = [...all].filter(seen);
+  const refs = (globalThis.__agentRefs = shown.slice(0, 250)); // lives in the world of the extension, the page does not see it
   const elements = refs.map((el, ref) => {
     const type = el.getAttribute("type");
     const item = { ref, tag: el.tagName.toLowerCase(), type, role: el.getAttribute("role"), text: clean(el.getAttribute("aria-label") || el.placeholder || el.innerText, 80) };
@@ -26,7 +28,7 @@ export function snapshot() {
     if (el instanceof HTMLAnchorElement) item.href = el.href.slice(0, 200);
     return Object.fromEntries(Object.entries(item).filter(([, v]) => v !== null && v !== ""));
   });
-  return { url: location.href, title: document.title, elements };
+  return { url: location.href, title: document.title, elements, ...(shown.length > refs.length && { truncated: true }) };
 }
 
 export function click(ref) {

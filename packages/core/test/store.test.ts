@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { openStore, SCHEMA_VERSION } from "../src/store.ts";
+import { copyStore, openStore, SCHEMA_VERSION } from "../src/store.ts";
 import { codeOf, tempDir, tempStore } from "./helpers.ts";
 
 const version = (db: DatabaseSync) => (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
@@ -71,3 +71,23 @@ test("keeps every finished write when the program is killed", async () => {
   expect(last).toBeGreaterThanOrEqual(40);
   expect(n).toBeGreaterThanOrEqual(last);
 }, 20_000);
+
+test("a copy has everything, replaces an older copy and never the data itself", async () => {
+  const dir = tempDir(), store = tempStore(dir), to = join(tempDir(), "copy.db");
+  store.db.exec("UPDATE workspaces SET name = 'Mine'");
+  writeFileSync(to, "an older copy");
+  copyStore(store, to);
+  expect(existsSync(`${to}.part`)).toBe(false);
+  const copy = openStore(to);
+  expect(copy.db.prepare("SELECT name FROM workspaces").all()).toEqual([{ name: "Mine" }]);
+  copy.close();
+  expect(codeOf(() => copyStore(store, store.path.toUpperCase()))).toBe("data-here");
+  expect(codeOf(() => copyStore(store, join(dir, "passwords.key")))).toBe("data-here"); // nothing that lies next to the data may be replaced
+  expect(store.db.prepare("SELECT name FROM workspaces").all()).toEqual([{ name: "Mine" }]);
+});
+
+test("a failed copy leaves the older one", () => {
+  const dir = tempDir(), store = tempStore(dir), to = join(dir, "no such folder", "copy.db");
+  expect(() => copyStore(store, to)).toThrow();
+  expect(existsSync(to)).toBe(false);
+});

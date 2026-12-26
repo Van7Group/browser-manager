@@ -29,10 +29,13 @@ export function checkManifest(m: unknown): Manifest {
 }
 
 /** Reads a closed profile. `Local State` stays here: only the key for sign-ins goes along, and the other computer closes it with its own Windows. */
-export async function describe(root: string, dpapi: Dpapi) {
+export async function describe(root: string, dpapi: Dpapi, step: () => void = () => {}) {
   const prefix = "profiles/1/", entries = (await profileEntries(root, 1, dpapi)).map((e) => ({ ...e, name: e.name.slice(prefix.length) })).filter((e) => e.name !== "Local State");
   const files: FileInfo[] = [];
-  for (const e of entries) files.push({ name: e.name, size: e.size, hash: await sha(e.read()) });
+  for (const e of entries) {
+    step();
+    files.push({ name: e.name, size: e.size, hash: await sha(e.read()) });
+  }
   const byHash = new Map(files.map((f, i) => [f.hash, entries[i]!]));
   return { manifest: { files } satisfies Manifest, read: (hash: string) => byHash.get(hash)!.read() };
 }

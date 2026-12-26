@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // Everyday habits: notes, colors, passwords and lists are changed right where they are seen. They must not get lost.
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { AppError } from "@browser-manager/core";
 import { expect, test, vi } from "vitest";
+import { App } from "../src/app/App.tsx";
 import { saveAll } from "../src/app/state.tsx";
 import { generate } from "../src/sidebar/Generator.tsx";
 import { fails, makeApi, makeDesktop, openCategory, row, rows, seed, show } from "./setup.tsx";
@@ -58,12 +60,12 @@ test("17 colors; a category shows the general color until it has its own; one co
   const { user, real, anna, bob, video } = await start();
   await user.click(square("anna"));
   expect(screen.getAllByRole("menuitem")).toHaveLength(18);
-  await user.click(screen.getByRole("menuitem", { name: "#22c55e" }));
+  await user.click(screen.getByRole("menuitem", { name: "Зелёный" }));
   await waitFor(async () => expect((await real.profile(anna.id)).color).toBe("#22c55e"));
   await openCategory(user, "Видео");
   await waitFor(() => expect(row("anna").className).toContain("painted"));
   await user.click(square("bob"));
-  await user.click(screen.getByRole("menuitem", { name: "#ef4444" }));
+  await user.click(screen.getByRole("menuitem", { name: "Красный" }));
   await waitFor(() => expect(row("bob").className).toContain("painted"));
   expect((await real.profile(bob.id)).color).toBe("");
   expect((await real.categoryView(video.id)).find((v) => v.profileId === bob.id)!.color).toBe("#ef4444");
@@ -230,4 +232,228 @@ test("while passwords are on their way the window says so", async () => {
   give();
   await waitFor(() => expect(screen.getByRole("button", { name: "Сохранить" })).toBeTruthy());
   slow.mockRestore();
+});
+
+test("choosing profiles for a category shows which are open right now, and the second press of \"all\" takes the marks off", async () => {
+  const { api } = makeApi(), { anna, bob } = await seed(api), desktop = makeDesktop();
+  const { user } = await show(api, desktop);
+  await openCategory(user, "Почта");
+  await user.click(screen.getByRole("button", { name: "Назначить профили" }));
+  const dialog = within(await screen.findByRole("dialog")), line = (name: string) => dialog.getByText(`${name}@example.com`).closest("label")!;
+  expect(dialog.queryByText("Открыт")).toBeNull();
+  desktop.now([{ id: anna.id, state: "open" }, { id: bob.id, state: "opening" }]);
+  expect(within(line("anna")).getByText("Открыт")).toBeTruthy();
+  expect(within(line("bob")).queryByText("Открыт")).toBeNull();
+  desktop.now([]);
+  expect(dialog.queryByText("Открыт")).toBeNull();
+  const marks = () => dialog.getAllByRole<HTMLInputElement>("checkbox").map((c) => c.checked);
+  await user.click(dialog.getByRole("button", { name: "Отметить всё" }));
+  expect(marks()).toEqual([true, true, true]);
+  await user.click(dialog.getByRole("button", { name: "Снять всё" }));
+  expect(marks()).toEqual([false, false, false]);
+});
+
+test("the notice about a new version names it and the present one", async () => {
+  const { api } = makeApi(), desktop = makeDesktop();
+  await seed(api);
+  desktop.updates.mockResolvedValue({ configured: true, version: "1.2.50", installed: true, latest: { version: "1.2.51", notes: "" }, progress: null });
+  await show(api, desktop);
+  expect(await screen.findByText("Вышла версия 1.2.51. У вас 1.2.50.")).toBeTruthy();
+});
+
+test("a new note half written is still there after a look elsewhere, and only in its own workspace", async () => {
+  localStorage.clear();
+  const { user, real } = await start();
+  await real.createWorkspace("Вторая");
+  const notes = () => user.click(screen.getByRole("button", { name: /^Заметки/ })), body = () => screen.getByRole("textbox", { name: "Текст" }) as HTMLTextAreaElement;
+  await notes();
+  await user.type(body(), "черновик");
+  await openCategory(user, "Почта");
+  await notes();
+  expect(body().value).toBe("черновик");
+  await waitFor(() => expect(screen.getByRole("option", { name: "Вторая" })).toBeTruthy());
+  await user.selectOptions(screen.getByRole("combobox"), "Вторая");
+  await notes();
+  expect(body().value).toBe("");
+  await user.selectOptions(screen.getByRole("combobox"), screen.getAllByRole("option")[0]!);
+  await notes();
+  await user.type(body(), "{Control>}{Enter}{/Control}");
+  await waitFor(async () => expect((await real.notes(1)).map((n) => n.body)).toEqual(["черновик"]));
+  await openCategory(user, "Почта");
+  await notes();
+  expect(body().value).toBe("");
+});
+
+test("the program does not say that it never uses the network", async () => {
+  const { user } = await start();
+  await user.click(screen.getByRole("button", { name: "Настройки" }));
+  await user.click(screen.getByRole("button", { name: "О программе" }));
+  expect(screen.queryByText(/не обращается в сеть/)).toBeNull();
+  expect(screen.getByText(/В сеть она выходит за обновлениями и для связи ваших компьютеров/)).toBeTruthy();
+});
+
+test("colors have names and are walked with arrows", async () => {
+  const { user, real, anna } = await start();
+  await user.click(square("anna"));
+  expect(screen.getAllByRole("menuitem").filter((x) => /#|color/.test(x.getAttribute("aria-label")!))).toEqual([]);
+  await user.keyboard("{ArrowRight}{ArrowRight}{ArrowDown}{ArrowLeft}");
+  expect(document.activeElement!.getAttribute("aria-label")).toBe("Фиолетовый");
+  await user.keyboard("{Enter}");
+  await waitFor(async () => expect((await real.profile(anna.id)).color).toBe("#8b5cf6"));
+});
+
+test("a new set of passwords with only a name is saved too, an untouched one is not", async () => {
+  const { user, real, anna } = await start();
+  await openCategory(user, "Видео");
+  const open = async () => user.click(await screen.findByRole("button", { name: "Пароли anna@example.com" }));
+  await open();
+  await user.click(await screen.findByRole("button", { name: "Добавить набор" }));
+  await user.click(screen.getByRole("button", { name: "Сохранить" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await real.creds(anna.id)).toHaveLength(1);
+  await open();
+  await user.click(await screen.findByRole("button", { name: "Добавить набор" }));
+  const label = screen.getAllByRole("textbox", { name: "Название набора" })[1]!;
+  await user.clear(label);
+  await user.type(label, "Рабочий вход");
+  await user.click(screen.getByRole("button", { name: "Сохранить" }));
+  await waitFor(async () => expect((await real.creds(anna.id)).map((c) => c.label)).toEqual(["Основной", "Рабочий вход"]));
+});
+
+test("a password is copied only for a while", async () => {
+  const { user, desktop } = await start();
+  await openCategory(user, "Видео");
+  await user.click(await screen.findByRole("button", { name: "Пароли anna@example.com" }));
+  await user.click(await screen.findByRole("button", { name: "Скопировать Пароль" }));
+  expect(desktop.copySecret).toHaveBeenCalledWith("demo-secret");
+});
+
+test("a profile may get the address of another one only after a warning", async () => {
+  const { user, real, bob } = await start();
+  const other = await real.createWorkspace("Вторая");
+  await real.createProfile({ workspaceId: other.id, email: "far@example.com" });
+  await user.click(within(row("bob")).getByText("bob@example.com"));
+  const name = screen.getByLabelText("Почта или название");
+  await user.clear(name);
+  await user.type(name, "far@example.com{Enter}");
+  expect(await screen.findByText(/уже есть: № 4/)).toBeTruthy();
+  expect((await real.profile(bob.id)).email).toBe("bob@example.com");
+  await user.click(screen.getByRole("button", { name: "Сохранить" }));
+  await waitFor(async () => expect((await real.profile(bob.id)).email).toBe("far@example.com"));
+});
+
+test("a click beside a window does not throw away what was typed", async () => {
+  const { user } = await start();
+  const cases: [() => Promise<unknown>, string][] = [
+    [() => user.click(screen.getByRole("button", { name: "Новый профиль" })), "Почта или название"],
+    [() => user.click(screen.getByRole("button", { name: "Новая категория" })), "Название"],
+    [() => user.click(screen.getByRole("button", { name: "Новая папка" })), "Название"],
+  ];
+  for (const [open, field] of cases) {
+    await open();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull(); // nothing typed, nothing asked
+    await open();
+    await user.type(screen.getByLabelText(field), "x");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getAllByRole("button", { name: "Отмена" }).at(-1)!);
+    expect((screen.getByLabelText(field) as HTMLInputElement).value).toBe("x");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Не сохранять" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+});
+
+test("the menu of a category and of a folder has a button, and they change places", async () => {
+  const { user, real, mail, video } = await start();
+  const one = await real.createFolder({ name: "Первая" }), two = await real.createFolder({ name: "Вторая" });
+  await user.click(await screen.findByRole("button", { name: "Действия: Почта" }));
+  expect(screen.queryByRole("menuitem", { name: "Выше" })).toBeNull(); // the first one
+  await user.click(screen.getByRole("menuitem", { name: "Ниже" }));
+  await waitFor(async () => expect((await real.categories()).map((c) => c.id)).toEqual([video.id, mail.id]));
+  await user.click(await screen.findByRole("button", { name: "Действия: Вторая" }));
+  await user.click(screen.getByRole("menuitem", { name: "Выше" }));
+  await waitFor(async () => expect((await real.folders()).map((f) => f.id)).toEqual([two.id, one.id]));
+});
+
+test("profiles change places without a mouse", async () => {
+  const { user } = await start();
+  expect(rows()).toEqual(["anna", "bob", "cora"]);
+  screen.getByRole("button", { name: "Порядок: anna@example.com" }).focus();
+  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("menuitem", { name: "Ниже" }));
+  await waitFor(() => expect(rows()).toEqual(["bob", "anna", "cora"]));
+});
+
+test("a category gives its picture back and takes another color", async () => {
+  const { user, real, mail } = await start();
+  await real.updateCategory(mail.id, { icon: "data:image/png;base64,iVBORw0KGgo=" });
+  await user.click(await screen.findByRole("button", { name: "Действия: Почта" }));
+  await user.click(screen.getByRole("menuitem", { name: "Сменить" }));
+  await user.click(await screen.findByRole("button", { name: "Убрать картинку" }));
+  await user.click(screen.getByRole("button", { name: "Коричневый" }));
+  await user.click(screen.getByRole("button", { name: "Сохранить" }));
+  await waitFor(async () => expect((await real.categories()).find((c) => c.id === mail.id)).toMatchObject({ icon: null, color: "#b0713f" }));
+});
+
+test("a closed notice about a version does not come back, the next version is told about", async () => {
+  const desktop = makeDesktop();
+  const say = (version: string) => desktop.updates.mockResolvedValue({ configured: true, version: "0.1.0", installed: true, latest: { version, notes: "" }, progress: null });
+  say("0.2.0");
+  const { user, real, api } = await start(desktop);
+  await user.click(within((await screen.findByText(/Вышла версия 0.2.0/)).closest<HTMLElement>(".only-bar")!).getByRole("button", { name: "Закрыть" }));
+  await waitFor(async () => expect((await real.settings()).skip).toBe("0.2.0"));
+  cleanup();
+  await show(api, desktop);
+  expect(screen.queryByText(/Вышла версия/)).toBeNull();
+  cleanup();
+  say("0.3.0");
+  await show(api, desktop);
+  expect(await screen.findByText(/Вышла версия 0.3.0/)).toBeTruthy();
+});
+
+test("the search for new versions can be switched off", async () => {
+  const desktop = makeDesktop();
+  desktop.updates.mockResolvedValue({ configured: true, version: "0.9.9", installed: true, latest: null, progress: null });
+  const { user, api } = await start(desktop);
+  await waitFor(() => expect(desktop.checkUpdate).toHaveBeenCalledTimes(1));
+  await user.click(screen.getByRole("button", { name: "Настройки" }));
+  await user.click(screen.getByRole("button", { name: "О программе" }));
+  expect(await screen.findByText("0.9.9")).toBeTruthy(); // of the program itself
+  await user.click(screen.getByRole("switch", { name: "Искать новые версии" }));
+  await waitFor(async () => expect((await api.settings()).updates).toBe(false));
+  cleanup();
+  desktop.checkUpdate.mockClear();
+  await show(api, desktop);
+  await new Promise((r) => setTimeout(r, 50));
+  expect(desktop.checkUpdate).not.toHaveBeenCalled();
+});
+
+test("when the data cannot be read, the window says so and offers to try again", async () => {
+  const { api, real } = makeApi();
+  await seed(real);
+  vi.spyOn(real, "workspaces").mockImplementation(fails("invalid"));
+  const bm = { api, desktop: makeDesktop(), onSave: () => () => {}, window: { minimize() {}, maximize() {}, stay() {}, close() {}, onClosing: () => () => {} }, platform: "desktop" as const };
+  render(<App bm={bm} />);
+  expect(await screen.findByRole("button", { name: /снова|ещё раз|Повторить/i })).toBeTruthy();
+});
+
+test("a profile whose files stayed on another computer can be started anew, after a question", async () => {
+  const desktop = makeDesktop();
+  desktop.openProfile.mockImplementation(async (_, anew) => { if (!anew) throw new AppError("files-away"); });
+  const { user, bob } = await start(desktop);
+  await user.click(within(row("bob")).getByRole("button", { name: "Открыть" }));
+  expect(await screen.findByText(/войти .* заново/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Начать заново" }));
+  expect(desktop.openProfile).toHaveBeenLastCalledWith(bob.id, true);
+});
+
+test("while the profiles are moving nothing is said about sizes", async () => {
+  const desktop = makeDesktop();
+  Object.assign(desktop.place$, { moving: true, used: null, free: null });
+  const { user } = await start(desktop);
+  await user.click(screen.getByRole("button", { name: "Настройки" }));
+  await user.click(screen.getByRole("button", { name: "Хранение" }));
+  expect(await screen.findByRole("button", { name: "Выбрать" })).toBeTruthy();
+  expect(screen.queryByText(/NaN|0 МБ/)).toBeNull();
 });

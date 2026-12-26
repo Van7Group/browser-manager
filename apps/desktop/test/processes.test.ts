@@ -38,3 +38,9 @@ test("finds a profile when the folder is a whole disk", () => {
   const run = (root: string, line: string) => findRunning([{ pid: 5, commandLine: line }], [], root).map((f) => f.id);
   expect(run("E:\\", '"chrome.exe" "--user-data-dir=E:\\3"')).toEqual([3]);
 });
+
+test("a web app that only speaks of Google Chrome is not taken for the browser", () => {
+  const at = (title: string) => findRunning([chrome(10, `"--user-data-dir=${ROOT}\\1"`)], [shown(10, title)], ROOT)[0]!.window;
+  expect(["Help for Google Chrome", "My Google Chrome notes"].map(at)).toEqual([false, false]);
+  expect(["Mail - Google Chrome", "Google Chrome", "Mail - Google Chrome (Incognito)", "Mail - Google Chrome – Anna"].map(at)).toEqual([true, true, true, true]);
+});

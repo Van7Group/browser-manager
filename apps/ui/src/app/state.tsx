@@ -30,6 +30,10 @@ export interface Look {
   workspace: number;
   /** Categories without a folder are unfolded. */
   loose: boolean;
+  /** Ask the site about new versions once a day. */
+  updates: boolean;
+  /** The person closed the notice about this version. */
+  skip: string;
 }
 
 /** "all" or a category "c:<id>" */
@@ -90,6 +94,8 @@ export interface AppState {
   renew(): Promise<void>;
   /** Puts a profile next to another one in the order of what is open now. */
   place(id: number, to: number): void;
+  /** Changes places with the neighbour above (-1) or below (1). */
+  step(id: number, by: 1 | -1): void;
 }
 
 const Context = createContext<AppState | null>(null);
@@ -107,13 +113,13 @@ export function errorText(e: unknown): string {
     "err.not-found", "err.invalid", "err.secrets-locked", "err.chrome-missing", "err.chrome-failed", "err.chrome-asks",
     "err.profile-open", "err.folder-missing", "err.move-failed", "err.no-space", "err.moving", "err.port-busy", "err.folder-bad",
     "err.damaged", "err.other-home", "err.offline", "err.update-bad",
-    "err.code-wrong", "err.code-over", "err.other-offline", "err.files-away",
+    "err.code-wrong", "err.code-over", "err.other-offline", "err.files-away", "err.server", "err.no-access",
   ];
   return t(known.find((k) => k === `err.${code}`) ?? "err.failed");
 }
 
 function readLook(saved: Settings): Look {
-  const base: Look = { lang: systemLang(), mode: "system", theme: DEFAULT_THEME_ID, tray: true, workspace: 0, loose: false };
+  const base: Look = { lang: systemLang(), mode: "system", theme: DEFAULT_THEME_ID, tray: true, workspace: 0, loose: false, updates: true, skip: "" };
   for (const key of Object.keys(base) as (keyof Look)[]) {
     if (typeof saved[key] === typeof base[key]) Object.assign(base, { [key]: saved[key] });
   }

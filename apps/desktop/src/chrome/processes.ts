@@ -62,4 +62,4 @@ export function findRunning(procs: Proc[], windows: Win[], profilesDir: string):
 }
 
 /** Every browser window is called "Page - Google Chrome" in all languages, an app window only by its own name. */
-const isBrowser = (title: string) => title.includes("Google Chrome");
+const isBrowser = (title: string) => /(?:^| [-–—] )Google Chrome/.test(title);

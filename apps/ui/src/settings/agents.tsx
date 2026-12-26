@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentsChange, AgentsState } from "@browser-manager/core";
 import { Row, Switch } from "../app/parts.tsx";
-import { useApp } from "../app/state.tsx";
+import { errorText, useApp } from "../app/state.tsx";
 import { t } from "../i18n/i18n.ts";
 
 export function Agents() {
@@ -26,7 +26,7 @@ export function Agents() {
   const copy = async () => {
     const text = await act(desktop.agentSetup());
     if (text === undefined) return;
-    if (await act(navigator.clipboard.writeText(text).then(() => true))) ui.toast(t("ai.copied"));
+    if (await act(desktop.copySecret(text).then(() => true))) ui.toast(t("ai.copied"));
   };
   const renew = async () => {
     if (!(await ui.confirm({ title: t("ai.renewAsk"), text: t("ai.renewText"), yes: t("ai.renewYes") }))) return;
@@ -38,7 +38,7 @@ export function Agents() {
       <h3>{t("ai")}</h3>
       <p className="sub">{t("ai.sub")}</p>
       <div className="set-group">
-        <Row name={t("ai.allow")} desc={state.error ? t("err.port-busy") : state.on ? t("ai.on", { port: String(state.port) }) : t("ai.off")}>
+        <Row name={t("ai.allow")} desc={state.error ? errorText({ code: state.error }) : state.on ? t("ai.on", { port: String(state.port) }) : t("ai.off")}>
           <Switch on={state.on} label={t("ai.allow")} onChange={(on) => void allow(on)} />
         </Row>
       </div>
@@ -53,6 +53,7 @@ export function Agents() {
           </span>
         </Row>
       </div>
+      {state.on && state.kept.length > 0 && <div className="set-group"><Row name={t("ai.kept")} desc={state.kept.map((id) => `№ ${id}`).join(", ")}><button type="button" className="set-btn" onClick={() => void change({ free: true })}>{t("ai.free")}</button></Row></div>}
       <p className="sub">{t("ai.reopen")}</p>
     </>
   );

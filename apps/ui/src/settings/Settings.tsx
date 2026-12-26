@@ -1,16 +1,16 @@
 import { Bot, MonitorSmartphone, HardDrive, Info, Palette, Search, SlidersHorizontal, X } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { UpdateState } from "@browser-manager/core";
 import { Row, Switch } from "../app/parts.tsx";
 import { useApp } from "../app/state.tsx";
 import { LangPicker, ModePicker } from "./pickers.tsx";
 import { UpdateRow } from "./updates.tsx";
 import { Devices } from "./devices.tsx";
 import { AdblockRow, Agents } from "./agents.tsx";
-import { AutostartRow, FolderRow, size, usePlace } from "./place.tsx";
+import { AutostartRow, CopyRow, FolderRow, OldFolders, size, usePlace } from "./place.tsx";
 import { FrameContext } from "../dialogs/Modal.tsx";
 import { t, type Key } from "../i18n/i18n.ts";
 import { THEMES } from "../themes/themes.ts";
-import pkg from "../../package.json";
 
 type Page = "general" | "devices" | "place" | "agents" | "appearance" | "about";
 const PAGES: [Key, [Page, Key, ReactNode][]][] = [
@@ -76,11 +76,13 @@ function Storage() {
       <Head title="place" sub="place.sub" />
       <div className="set-group">
         <FolderRow name={t("place.dir")} keeper={keeper} />
-        {place?.ok !== false && <Row name={t("place.used")} desc={place ? t("place.sizes", { used: size(place.used!), free: size(place.free!) }) : t("place.count")} />}
+        {place?.ok !== false && !moving && place?.used !== null && <Row name={t("place.used")} desc={place ? t("place.sizes", { used: size(place.used!), free: size(place.free!) }) : t("place.count")} />}
+        <CopyRow />
       </div>
       <p className="sub">{t(place?.ok === false ? "err.folder-missing" : "place.text")}</p>
       {place?.left && <p className="sub">{t("place.left", { dir: place.left })}</p>}
       {place?.ok === false && <button className="btn" disabled={moving} onClick={() => void fresh()}>{t("place.fresh")}</button>}
+      {place?.ok && !moving && <OldFolders key={place.dir} />}
     </>
   );
 }
@@ -112,12 +114,16 @@ function Appearance() {
 }
 
 function About() {
+  const { bm: { desktop }, act, look, setLook } = useApp();
+  const [updates, setUpdates] = useState<UpdateState | null>(null);
+  useEffect(() => void act(desktop.updates()).then((s) => setUpdates(s ?? null)), [act, desktop]);
   return (
     <>
       <Head title="set.about" sub="set.aboutSub" />
       <div className="set-group">
-        <Row name={t("set.version")}><span className="count">{pkg.version}</span></Row>
+        <Row name={t("set.version")}><span className="count">{updates?.version}</span></Row>
         <UpdateRow />
+        {updates?.configured && <Row name={t("upd.auto")} desc={t("upd.autoText")}><Switch on={look.updates} label={t("upd.auto")} onChange={(on) => setLook({ updates: on })} /></Row>}
         <Row name={t("set.where")} desc={t("set.whereText")} />
         <Row name={t("set.license")} desc={t("set.licenseText")} />
       </div>

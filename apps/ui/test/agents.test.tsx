@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { screen } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
+import { errorText } from "../src/app/state.tsx";
 import { makeApi, makeDesktop, seed, show } from "./setup.tsx";
 
 async function openPage(desktop = makeDesktop()) {
@@ -42,17 +43,16 @@ test("the key is hidden until asked, and a new one is made after a question", as
 });
 
 test("copies ready settings for an agent", async () => {
-  const { user, main } = await openPage();
+  const { user, main, desktop } = await openPage();
   await user.click(main);
   await user.click(screen.getByRole("button", { name: "Разрешить" }));
-  const write = vi.spyOn(navigator.clipboard, "writeText");
   await user.click(await screen.findByRole("button", { name: "Скопировать настройку" }));
-  expect(write).toHaveBeenCalledWith("demo setup");
+  expect(desktop.copySecret).toHaveBeenCalledWith("demo setup"); // the key is inside
 });
 
 test("says when the port is taken", async () => {
   const desktop = makeDesktop();
-  desktop.agents.mockResolvedValue({ on: true, port: null, error: "port-busy", extension: true, api: false });
+  desktop.agents.mockResolvedValue({ on: true, port: null, error: "port-busy", extension: true, api: false, kept: [] });
   await openPage(desktop);
   expect(screen.getByText("Порт занят другой программой. Выключите и включите агентов: программа выберет другой.")).toBeTruthy();
 });
@@ -69,4 +69,22 @@ test("the ad blocker is offered only when it is inside, and explains the open do
   expect(desktop.setAdblock).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Включить" }));
   expect(desktop.setAdblock).toHaveBeenCalledWith(true);
+});
+
+test("another trouble is not called a busy port", async () => {
+  const desktop = makeDesktop();
+  desktop.agents.mockResolvedValue({ on: true, port: null, error: "secrets-locked", extension: true, api: false, kept: [] });
+  await openPage(desktop);
+  expect(screen.queryByText(/Порт занят/)).toBeNull();
+  expect(screen.getByText(errorText({ code: "secrets-locked" }))).toBeTruthy();
+});
+
+test("profiles kept by agents are shown and can be let go", async () => {
+  const desktop = makeDesktop();
+  desktop.agents.mockResolvedValue({ on: true, port: 17840, error: null, extension: true, api: false, kept: [3, 12] });
+  const { user } = await openPage(desktop);
+  expect(screen.getByText("№ 3, № 12")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Освободить" }));
+  expect(desktop.setAgents).toHaveBeenCalledWith({ free: true });
+  expect(screen.queryByText("№ 3, № 12")).toBeNull();
 });

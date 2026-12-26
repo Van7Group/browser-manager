@@ -6,7 +6,7 @@ import { errorCode, errorText, useApp } from "../app/state.tsx";
 import { t } from "../i18n/i18n.ts";
 import { Modal, useGuard } from "./Modal.tsx";
 
-type Draft = Omit<CredSet, "id"> & { id?: number; key: number; was?: string };
+type Draft = Omit<CredSet, "id"> & { id?: number; key: number; was: string };
 const same = (d: Draft) => JSON.stringify([d.label, d.fields]);
 
 /** All password sets of a profile in one category, changed right here and saved together. */
@@ -14,7 +14,10 @@ export function Creds({ profile: p, category, close }: { profile: Profile; categ
   const { api, act, ui, workspace } = useApp();
   const [sets, setSets] = useState<Draft[] | null>(null), [gone, setGone] = useState<number[]>([]), [error, setError] = useState<unknown>(null), [query, setQuery] = useState("");
   const next = useRef(0), own = workspace.home === null;
-  const blank = (label: string): Draft => ({ key: ++next.current, profileId: p.id, categoryId: category.id, label, fields: [{ name: t("pw.login"), value: "", secret: false }, { name: t("pw.password"), value: "", secret: true }] });
+  const blank = (label: string): Draft => {
+    const fields = [{ name: t("pw.login"), value: "", secret: false }, { name: t("pw.password"), value: "", secret: true }];
+    return { key: ++next.current, profileId: p.id, categoryId: category.id, label, fields, was: JSON.stringify([label, fields]) };
+  };
   useEffect(() => {
     let left = false;
     api.creds(p.id, category.id).then((all) => {
@@ -24,7 +27,7 @@ export function Creds({ profile: p, category, close }: { profile: Profile; categ
     }, (e) => !left && setError(e));
     return () => void (left = true);
   }, [api, p.id, category.id]); // eslint-disable-line -- read once when the window opens
-  const changed = sets?.filter((s) => (s.id === undefined ? s.fields.some((f) => f.value) : same(s) !== s.was)) ?? [];
+  const changed = sets?.filter((s) => same(s) !== s.was) ?? [];
   useGuard(changed.length > 0 || gone.length > 0);
 
   const change = (key: number, patch: Partial<Draft>) => setSets((all) => all!.map((s) => (s.key === key ? { ...s, ...patch } : s)));

@@ -1,6 +1,7 @@
-import { ChevronRight, Folder as FolderIcon, FolderMinus, FolderPlus, HardDrive, House, KeyRound, List as ListIcon, PencilLine, Plus, Settings as SettingsIcon, StickyNote, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Ellipsis, Folder as FolderIcon, FolderMinus, FolderPlus, HardDrive, House, KeyRound, List as ListIcon, PencilLine, Plus, Settings as SettingsIcon, StickyNote, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Category, Folder } from "@browser-manager/core";
+import { swap, under } from "../app/Menu.tsx";
 import { Letter } from "../app/parts.tsx";
 import { useApp, type Filter, type MenuItem } from "../app/state.tsx";
 import { CategoryDialog } from "../dialogs/CategoryDialog.tsx";
@@ -30,14 +31,28 @@ export function Sidebar() {
     return () => { gone = true; stop(); };
   }, [api, workspace.id]);
 
+  type At = { x: number; y: number };
+  const withMenu = (name: string, button: ReactNode, onMenu: ((at: At) => void) | undefined, key: string) => onMenu
+    ? <div className="with-menu" key={key}>{button}<button type="button" className="tb-icon more" title={t("more", { name })} aria-label={t("more", { name })} aria-haspopup="menu" onClick={(e) => onMenu(under(e.currentTarget))}><Ellipsis size={14} /></button></div>
+    : button;
+  const steps = <T extends { id: string }>(all: T[], near: T[], one: T, save: (ids: string[]) => Promise<unknown>): MenuItem[] => {
+    const at = near.indexOf(one);
+    // Neighbours in the same folder change places, everything between them stays.
+    const go = (by: 1 | -1) => () => {
+      const ids = swap(near, one, by).map((x) => x.id);
+      void act(save(all.map((x) => (near.includes(x) ? ids.shift()! : x.id))));
+    };
+    return [...(at > 0 ? [{ text: t("up"), icon: <ArrowUp size={14} />, run: go(-1) }] : []), ...(at < near.length - 1 ? [{ text: t("down"), icon: <ArrowDown size={14} />, run: go(1) }] : [])];
+  };
+
   const line = (f: Filter, icon: ReactNode, name: string, count: number, onMenu?: (at: { x: number; y: number }) => void) => {
     const active = page === "list" && filter === f;
-    return (
+    return withMenu(name, (
       <button key={f} className={`session-row${active ? " active" : ""}`} aria-current={active || undefined} onClick={() => setFilter(f)}
         onContextMenu={onMenu && ((e) => { e.preventDefault(); e.stopPropagation(); onMenu({ x: e.clientX, y: e.clientY }); })}>
         {icon}<span className="s-title">{name}</span><span className="count">{count}</span>
       </button>
-    );
+    ), onMenu, f);
   };
   const askName = (title: string, value: string, onSave: (name: string) => Promise<unknown>) =>
     ui.open((close) => <NameDialog title={title} value={value} onSave={(name) => act(onSave(name))} close={close} />);
@@ -55,11 +70,13 @@ export function Sidebar() {
 
   const newCategory = () => ui.open((close) => <CategoryDialog category={null} close={close} onMade={(c) => { setLook({ loose: true }); setTimeout(() => document.getElementById(`cat-${c.id}`)?.scrollIntoView({ block: "center" }), 100); }} />);
   const folderMenu = (f: Folder, at: { x: number; y: number }) => ui.menu(at, [
+    ...steps(folders, folders, f, api.reorderFolders),
     { text: t("rename"), icon: <PencilLine size={14} />, run: () => askName(t("folder.rename"), f.name, (name) => api.updateFolder(f.id, { name })) },
     { text: t("folder.delete"), icon: <Trash2 size={14} />, danger: true, run: () => void app.remove("folder", f.id, f.name, { title: t("folder.deleteAsk"), text: t("folder.deleteText", { name: f.name }) }) },
   ]);
   const categoryMenu = (c: Category, at: { x: number; y: number }) => ui.menu(at, [
     { text: t("change"), icon: <PencilLine size={14} />, run: () => ui.open((close) => <CategoryDialog category={c} close={close} />) },
+    ...steps(categories, categories.filter((x) => x.folderId === c.folderId), c, api.reorderCategories),
     ...folders.filter((f) => f.id !== c.folderId).map((f): MenuItem => ({ text: t("cat.move", { name: f.name }), icon: <FolderIcon size={14} />, run: () => void act(api.updateCategory(c.id, { folderId: f.id })) })),
     ...(c.folderId ? [{ text: t("cat.out"), icon: <FolderMinus size={14} />, run: () => void act(api.updateCategory(c.id, { folderId: null })) }] : []),
     {
@@ -68,11 +85,11 @@ export function Sidebar() {
     },
   ]);
   const lines = (list: Category[]) => <div className="proj-sessions">{list.map((c) => <div key={c.id} id={`cat-${c.id}`}>{line(`c:${c.id}`, <Letter category={c} />, c.name, profiles.filter((p) => p.categoryIds.includes(c.id)).length, (at) => categoryMenu(c, at))}</div>)}</div>;
-  const group = (key: string, name: string, open: boolean, count: number, flip: () => void, onMenu?: (at: { x: number; y: number }) => void) => (
+  const group = (key: string, name: string, open: boolean, count: number, flip: () => void, onMenu?: (at: { x: number; y: number }) => void) => withMenu(name, (
     <button className="proj-head" aria-expanded={open} onClick={flip} onContextMenu={(e) => { e.preventDefault(); onMenu?.({ x: e.clientX, y: e.clientY }); }} key={key}>
       <ChevronRight size={14} className={`chev${open ? " open" : ""}`} /><span className="s-title">{name}</span><span className="count">{count}</span>
     </button>
-  );
+  ), onMenu, key);
   const loose = categories.filter((c) => c.folderId === null);
 
   return (

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { cp, lstat, open, readdir, rename, rm, statfs } from "node:fs/promises";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { cp, lstat, open, readdir, readFile, rename, rm, statfs } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { AppError, type Place } from "@browser-manager/core";
+import { AppError, type OldFolder, type Place } from "@browser-manager/core";
 import { writeSafely } from "./safely.ts";
 import { walk } from "./walk.ts";
 
@@ -25,9 +25,23 @@ interface Saved {
 
 export function openPlace(dataDir: string, hooks: { copied?: (dir: string) => void } = {}) {
   const file = join(dataDir, "place.json");
-  let now: Saved = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Saved) : begin();
+  let now: Saved = existsSync(file) ? read() : begin();
   let moving = false;
 
+  /** A spoiled record says nothing about where the profiles are. An empty id fits no folder, so the person has to show it: the settings ask for this. */
+  function read(): Saved {
+    try {
+      const was = JSON.parse(readFileSync(file, "utf8")) as Saved;
+      if (typeof was.dir !== "string" || typeof was.id !== "string" || !Array.isArray(was.forget)) throw new Error("it is not complete");
+      return was;
+    } catch (e) {
+      console.error("place.json:", (e as Error).message);
+      copyFileSync(file, `${file}.bad`);
+      const lost = { dir: join(dataDir, "profiles"), id: "", forget: [] };
+      write(lost);
+      return lost;
+    }
+  }
   function save(next: Saved): void {
     write(next);
     now = next;
@@ -91,14 +105,14 @@ export function openPlace(dataDir: string, hooks: { copied?: (dir: string) => vo
     async info(): Promise<Place> {
       const ok = markOf(now.dir) === now.id;
       const rest = { dir: now.dir, ok, moving, left: now.left ?? null };
-      if (!ok) return { ...rest, used: null, free: null };
+      if (!ok || moving) return { ...rest, used: null, free: null }; // counting again and again would only slow the move down
       const [files, disk] = await Promise.all([sizes(now.dir), statfs(now.dir)]);
       return { ...rest, used: total(files), free: disk.bavail * disk.bsize };
     },
     /** The old folder goes away only after the copy has been compared with it and written to the disk. Every Chrome must be closed. */
     async move(to: string, inUse: () => boolean = () => false): Promise<void> {
       if (moving) throw new AppError("moving", "already moving");
-      if (isAbsolute(to) && markOf(now.dir) !== now.id && markOf(to) === now.id) return save({ ...now, dir: resolve(to) }); // the same disk under another letter
+      if (isAbsolute(to) && markOf(now.dir) !== now.id && markOf(to) && (markOf(to) === now.id || !now.id)) return save({ ...now, dir: resolve(to), id: markOf(to)! }); // the same disk under another letter, or shown after the record was spoiled
       if (isAbsolute(to) && now.past?.includes(markOf(to) ?? "")) throw new AppError("folder-known", "former profiles are here");
       const from = dir(), target = targetIn(to), parent = dirname(target);
       moving = true;
@@ -138,7 +152,7 @@ export function openPlace(dataDir: string, hooks: { copied?: (dir: string) => vo
       if (now.past?.includes(markOf(to) ?? "")) throw new AppError("folder-known", "former profiles are here");
       mkdirSync(target, { recursive: true });
       writeFileSync(join(target, MARK), JSON.stringify({ id }));
-      save({ dir: target, id, forget: [], past: [...(now.past ?? []), now.id] });
+      save({ dir: target, id, forget: [], past: [...(now.past ?? []), now.id].filter(Boolean) });
     },
     /** Goes back to a folder that was lost and replaced. The present one stays where it is. */
     back(to: string): void {
@@ -146,23 +160,27 @@ export function openPlace(dataDir: string, hooks: { copied?: (dir: string) => vo
       if (!id || !now.past?.includes(id)) throw new AppError("invalid", "not a former folder");
       save({ dir: resolve(to), id, forget: [], past: [...now.past.filter((p) => p !== id), now.id] });
     },
+    /** Folders of Chrome without a profile. Those that go away by themselves are not counted. */
+    async strays(known: number[]): Promise<OldFolder[]> {
+      const root = dir(), skip = new Set([...known, ...now.forget]);
+      const ids = (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory() && /^[1-9]\d{0,14}$/.test(e.name)).map((e) => Number(e.name));
+      return Promise.all(ids.filter((id) => !skip.has(id)).sort((a, b) => a - b).map(async (id) => {
+        const name = await readFile(join(root, String(id), "Default", "Preferences"), "utf8").then((text) => JSON.parse(text).profile?.name, () => "").catch(() => "");
+        return { id, name: typeof name === "string" ? name : "", used: total(await sizes(join(root, String(id)))) };
+      }));
+    },
     /** Where the profiles should be, even if the disk is absent now. */
     path: () => now.dir,
     /** Removes folders of profiles deleted by a linked computer long ago. What cannot be removed now waits for the next start. */
-    forget(ids: number[]): void {
+    async forget(ids: number[]): Promise<void> {
       const all = [...new Set([...now.forget, ...ids])].filter((id) => Number.isSafeInteger(id) && id > 0);
       if (!all.length) return;
       save({ ...now, forget: all });
-      if (markOf(now.dir) !== now.id) return;
-      const left = all.filter((id) => {
-        try {
-          rmSync(join(now.dir, String(id)), { recursive: true, force: true });
-          return false;
-        } catch {
-          return true;
-        }
-      });
-      save({ ...now, forget: left });
+      for (const id of all) {
+        if (moving || markOf(now.dir) !== now.id) return;
+        const done = await rm(join(now.dir, String(id)), { recursive: true, force: true }).then(() => true, () => false);
+        if (done) save({ ...now, forget: now.forget.filter((x) => x !== id) });
+      }
     },
   };
 }

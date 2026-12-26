@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { t } from "../i18n/i18n.ts";
-import { Modal, useFirstFocus } from "./Modal.tsx";
+import { Modal, useFirstFocus, useGuard } from "./Modal.tsx";
 
 /** One text field. Stays open when saving fails. */
 export function NameDialog({ title, label = t("name"), value = "", max = 80, onSave, close }: {
@@ -8,6 +8,7 @@ export function NameDialog({ title, label = t("name"), value = "", max = 80, onS
 }) {
   const [name, setName] = useState(value);
   const field = useFirstFocus<HTMLInputElement>();
+  useGuard(name !== value);
   const save = async () => {
     if (!name.trim()) return field.current?.focus();
     if ((await onSave(name.trim())) !== undefined) close();

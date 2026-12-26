@@ -1,7 +1,6 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AppError, type RunningProfile } from "@browser-manager/core";
-import { PORT_FILE } from "./extensions.ts";
 import { setProfileName } from "./name.ts";
 import { findRunning, type Found, type Proc, type Win } from "./processes.ts";
 
@@ -10,7 +9,8 @@ export interface System {
   windows(): Win[];
   closeWindows(pid: number): void;
   findChrome(): string | null;
-  start(exe: string, args: string[]): void;
+  /** `extensions`: folders to give to this Chrome. */
+  start(exe: string, args: string[], extensions: string[]): void;
 }
 export interface Profiles {
   /** Throws when the disk is absent. */
@@ -18,9 +18,7 @@ export interface Profiles {
   /** The same folder without the check. */
   path(): string;
   /** What to show and which extra arguments to pass. Throws when this profile must not be opened. */
-  prepare(id: number): Promise<{ name: string; args: string[] }>;
-  /** Chrome of this profile was just started, not only given a new window. */
-  started?(id: number, dir: string): void;
+  prepare(id: number): Promise<{ name: string; args: string[]; extensions?: string[] }>;
 }
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -78,17 +76,15 @@ export function createLauncher(system: System, profiles: Profiles) {
 
   async function start(id: number): Promise<void> {
     const dir = join(profiles.dir(), String(id));
-    const { name, args } = await profiles.prepare(id);
+    const { name, args, extensions = [] } = await profiles.prepare(id);
     const exe = system.findChrome();
     if (!exe) throw new AppError("chrome-missing", "Google Chrome is not installed");
     const fresh = !of(id);
     if (fresh) {
-      rmSync(join(dir, PORT_FILE), { force: true }); // left from the last time, that port may belong to somebody else now
       mkdirSync(dir, { recursive: true });
       setProfileName(dir, name);
     }
-    system.start(exe, [`--user-data-dir=${dir}`, ...ARGS, ...args]);
-    if (fresh) profiles.started?.(id, dir);
+    system.start(exe, [`--user-data-dir=${dir}`, ...ARGS, ...args], fresh ? extensions : []); // a Chrome that works already has them
     for (let waited = 0; waited < WINDOW_LIMIT; waited += STEP) {
       await pause(STEP);
       look();
@@ -125,14 +121,18 @@ export function createLauncher(system: System, profiles: Profiles) {
       }
     },
     async open(id: number): Promise<void> {
-      while (held.has(id)) await held.get(id)!.catch(() => {});
       const now = busy.get(id);
       if (now?.state === "opening") return now.done;
       await now?.done.catch(() => {});
       look();
       if (of(id)?.window) return tell();
-      await (busy.get(id)?.done ?? during(id, "opening", () => start(id)));
+      await (busy.get(id)?.done ?? during(id, "opening", async () => {
+        while (held.has(id)) await held.get(id)!.catch(() => {});
+        await start(id);
+      }));
     },
+    /** A person has asked to open this profile and waits for the one who holds it. */
+    awaited: (id: number) => held.has(id) && busy.get(id)?.state === "opening",
     async close(id: number): Promise<void> {
       const now = busy.get(id);
       if (now?.state === "closing") return now.done;

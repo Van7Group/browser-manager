@@ -13,6 +13,8 @@ interface Deps {
   config: UpdateConfig;
   /** False for a portable copy: it is replaced by hand. */
   installed: boolean;
+  /** How long a download may bring nothing. */
+  silence?: number;
   get?: typeof fetch;
   run(installer: string): void;
 }
@@ -28,16 +30,16 @@ export function isNewer(a: string, b: string): boolean {
 const bad = (why: string) => new AppError("update-bad", why);
 
 /** Takes only what is signed by the key of the project. The key lies inside the program, not beside the download. */
-export function createUpdates({ dir, version, config, installed, get = fetch, run }: Deps) {
+export function createUpdates({ dir, version, config, installed, silence = 60_000, get = fetch, run }: Deps) {
   const configured = Boolean(config.repository && config.publicKey);
   const page = `https://github.com/${config.repository}/releases/latest`;
-  let latest: Release | null = null;
-  const state = (): UpdateState => ({ configured, version, installed, latest: latest && { version: latest.version, notes: latest.notes } });
+  let latest: Release | null = null, progress: number | null = null;
+  const state = (): UpdateState => ({ configured, version, installed, latest: latest && { version: latest.version, notes: latest.notes }, progress });
 
-  async function load(name: string): Promise<Response> {
+  async function load(name: string, signal = AbortSignal.timeout(60_000)): Promise<Response> {
     let answer: Response;
     try {
-      answer = await get(`${page}/download/${name}`, { signal: AbortSignal.timeout(600_000) });
+      answer = await get(`${page}/download/${name}`, { signal });
     } catch (e) {
       throw new AppError("offline", (e as Error).message);
     }
@@ -71,21 +73,30 @@ export function createUpdates({ dir, version, config, installed, get = fetch, ru
       rmSync(folder, { recursive: true, force: true });
       mkdirSync(folder, { recursive: true });
       const hash = createHash("sha256");
-      let got = 0;
+      const cut = new AbortController();
+      let got = 0, timer: NodeJS.Timeout | undefined;
+      const heard = () => { clearTimeout(timer); timer = setTimeout(() => cut.abort(new Error("nothing comes any more")), silence); };
       try {
-        await pipeline(Readable.fromWeb((await load(file)).body as never), async function* (source: AsyncIterable<Uint8Array>) {
+        progress = 0;
+        heard();
+        await pipeline(Readable.fromWeb((await load(file, cut.signal)).body as never), async function* (source: AsyncIterable<Uint8Array>) {
           for await (const data of source) {
+            heard();
             got += data.length;
+            progress = Math.min(99, Math.floor((got / size) * 100));
             if (got > size) throw bad("the file is too long");
             hash.update(data);
             yield data;
           }
-        }, createWriteStream(part, { flush: true }));
+        }, createWriteStream(part, { flush: true }), { signal: cut.signal });
         if (got !== size || hash.digest("hex") !== sha256) throw bad("the file is not the signed one");
         renameSync(part, join(folder, file));
       } catch (e) {
         rmSync(folder, { recursive: true, force: true });
         throw e instanceof AppError ? e : new AppError("offline", (e as Error).message);
+      } finally {
+        clearTimeout(timer);
+        progress = null;
       }
       run(join(folder, file));
     },

@@ -1,6 +1,6 @@
 import { Minus, Square, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { ItemKind } from "@browser-manager/core";
+import type { ItemKind, Profile } from "@browser-manager/core";
 import { Confirm } from "../dialogs/Confirm.tsx";
 import { FrameContext, type Frame } from "../dialogs/Modal.tsx";
 import { setLang, t } from "../i18n/i18n.ts";
@@ -8,7 +8,7 @@ import { List } from "../list/List.tsx";
 import { NotesPage } from "../notes/Notes.tsx";
 import { Sidebar } from "../sidebar/Sidebar.tsx";
 import { UpdateBar } from "../settings/updates.tsx";
-import { Menu, type OpenMenu } from "./Menu.tsx";
+import { Menu, swap, type OpenMenu } from "./Menu.tsx";
 import { AppProvider, errorCode, errorText, saveAll, isBusy, isOpen, useLink, useRunning, useShown, useStoredData, type AppState, type Bridge, type Dialog, type Filter, type Look, type Ui } from "./state.tsx";
 
 interface Entry extends Frame {
@@ -104,9 +104,14 @@ export function App({ bm }: { bm: Bridge }) {
     if (gone) setFilterState("all");
   }, [gone]);
 
+  const reorder = (ids: number[]) => void act(category ? api.reorderInCategory(category.id, ids) : api.reorderProfiles(ids));
+  const openProfile = (p: Profile) => desktop.openProfile(p.id).catch(async (e: unknown) => {
+    if (errorCode(e) !== "files-away" || link?.role === "guest") throw e; // a connected computer can still give them
+    if (await ui.confirm({ title: t("p.anew"), text: t("p.anewText", { name: p.email }), yes: t("p.anewYes") })) await desktop.openProfile(p.id, true);
+  });
   const app: AppState | null = !look || !data ? null : {
     bm, api, ui, look, light, setLook, data, act, filter, setFilter, page, query, setQuery, category, view, withPasswords, shown, running, avatars, link,
-    toggle: (p) => isBusy(running.get(p.id)) ? undefined : void act(isOpen(running.get(p.id)) ? desktop.closeProfile(p.id) : desktop.openProfile(p.id)),
+    toggle: (p) => isBusy(running.get(p.id)) ? undefined : void act(isOpen(running.get(p.id)) ? desktop.closeProfile(p.id) : openProfile(p)),
     workspace: data.workspaces.find((w) => w.id === look.workspace) ?? data.workspaces[0]!,
     setPage: (p) => {
       setPage(p);
@@ -124,7 +129,10 @@ export function App({ bm }: { bm: Bridge }) {
       if (!shown || id === to) return;
       const ids = shown.map((p) => p.id).filter((x) => x !== id);
       ids.splice(ids.indexOf(to), 0, id);
-      void act(category ? api.reorderInCategory(category.id, ids) : api.reorderProfiles(ids));
+      reorder(ids);
+    },
+    step(id, by) {
+      if (shown) reorder(swap(shown.map((p) => p.id), id, by));
     },
   };
 
@@ -186,7 +194,7 @@ export function App({ bm }: { bm: Bridge }) {
   const covered = stack.length > 0;
 
   if (failed && !app) {
-    return <div className="app no-side">{titlebar}<div className="card-wrap"><main className="card"><UpdateBar /><div className="empty">{t("err.load")}<br /><button className="btn" onClick={retry}>{t("err.again")}</button></div></main></div></div>;
+    return <div className="app no-side">{titlebar}<div className="card-wrap"><main className="card"><UpdateBar desktop={desktop} auto={look?.updates ?? false} act={act} /><div className="empty">{t("err.load")}<br /><button className="btn" onClick={retry}>{t("err.again")}</button></div></main></div></div>;
   }
   if (!app) return <div className="app no-side">{titlebar}</div>;
   return (
@@ -195,7 +203,7 @@ export function App({ bm }: { bm: Bridge }) {
         {titlebar}
         <aside className="sidebar" inert={covered}><Sidebar /></aside>
         <div className="card-wrap" inert={covered}>
-          <main className="card"><UpdateBar /><div className="card-flex">{page === "notes" ? <NotesPage /> : <List />}</div></main>
+          <main className="card"><UpdateBar desktop={desktop} auto={app.look.updates} skip={app.look.skip} onSkip={(skip) => setLook({ skip })} often={!!bm.hosted} act={act} /><div className="card-flex">{page === "notes" ? <NotesPage key={app.workspace.id} /> : <List />}</div></main>
         </div>
       </div>
       {stack.map((entry, i) => (

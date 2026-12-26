@@ -88,3 +88,40 @@ test("asks before going back to a folder with former profiles", async () => {
   expect(desktop.movePlace).toHaveBeenLastCalledWith({ back: true });
 });
 
+const storage = async (desktop = makeDesktop()) => {
+  const { api } = makeApi();
+  await seed(api);
+  const { user } = await show(api, desktop);
+  await user.click(screen.getByRole("button", { name: "Настройки" }));
+  await user.click(screen.getByRole("button", { name: "Хранение" }));
+  return { user, desktop };
+};
+
+test("a copy of the data is saved, and nothing is said when the person changed their mind", async () => {
+  const { user, desktop } = await storage();
+  desktop.saveCopy.mockResolvedValueOnce(false);
+  await user.click(screen.getByRole("button", { name: "Сохранить копию" }));
+  expect(screen.queryByText("Копия сохранена")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Сохранить копию" }));
+  expect(await screen.findByText("Копия сохранена")).toBeTruthy();
+});
+
+test("folders without a profile are shown and go to the recycle bin only after a question", async () => {
+  const desktop = makeDesktop();
+  desktop.oldFolders.mockResolvedValueOnce([{ id: 7, name: "old@example.com", used: 3e9 }, { id: 9, name: "", used: 5e6 }]).mockResolvedValue([{ id: 9, name: "", used: 5e6 }]);
+  const { user } = await storage(desktop);
+  expect(await screen.findByText("old@example.com")).toBeTruthy();
+  expect(screen.getByText("Папка 7, 3 ГБ")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Удалить: old@example.com" }));
+  expect(desktop.trashFolder).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "В корзину" }));
+  expect(desktop.trashFolder).toHaveBeenCalledWith(7);
+  await waitFor(() => expect(screen.queryByText("old@example.com")).toBeNull());
+  expect(screen.getByText("Папка 9, 5 МБ")).toBeTruthy();
+});
+
+test("without such folders there is nothing about them", async () => {
+  await storage();
+  await screen.findByText("Профили 18 ГБ, свободно на диске 412 ГБ");
+  expect(screen.queryByText("Папки без профиля")).toBeNull();
+});

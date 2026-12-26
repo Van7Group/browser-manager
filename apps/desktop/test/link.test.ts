@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
+import { createServer as silent, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createLocalApi, createShare, openStore, type Store } from "@browser-manager/core";
 import { createLink, type Link, type LinkDeps } from "../src/link/link.ts";
 import { isPrivate } from "../src/link/net.ts";
@@ -429,4 +430,97 @@ test("an old question and a used up code say so instead of staying forever", asy
   const next = (await a.link.showCode()).code!.code, wrong = (next[0] === "A" ? "B" : "A") + next.slice(1);
   for (let i = 0; i < 5; i++) await b.link.join(`127.0.0.1:${port}`, wrong, 20).catch(() => {});
   expect(a.link.state().code).toMatchObject({ until: 0 });
+});
+
+test("sending gives way to a person who opens the profile, and is finished later", async () => {
+  const wanted = { now: false }, a = computer("desk"), b = computer("laptop", { awaited: () => wanted.now }), bob = await b.api.createProfile({ workspaceId: 1, email: "bob@example.com" });
+  chrome(b, bob.id, "one");
+  await connect(a, b);
+  put(join(b.place, String(bob.id), "Default/Network/Cookies"), "two");
+  b.link.closed(bob.id);
+  wanted.now = true;
+  await b.link.sync();
+  expect(b.link.state()).toMatchObject({ pending: 1, failed: [], error: null });
+  wanted.now = false;
+  await b.link.sync();
+  expect(b.link.state().pending).toBe(0);
+});
+
+test("pressing Cancel in the first moment of joining is not lost", async () => {
+  const a = computer("desk"), b = computer("laptop"), { code, port } = await a.link.showCode();
+  const joining = b.link.join(`127.0.0.1:${port}`, code!.code, 20);
+  joining.catch(() => {});
+  await b.link.cancel();
+  await expect(Promise.race([joining, new Promise((r) => setTimeout(() => r("still waiting"), 1500))])).rejects.toThrow(no("code-over"));
+});
+
+test("a first computer that is known to be silent does not delay every opening", async () => {
+  const a = computer("desk"), b = computer("laptop"), bob = await b.api.createProfile({ workspaceId: 1, email: "bob@example.com" });
+  await connect(a, b);
+  const { port } = a.link.state();
+  await a.link.stop();
+  await b.link.sync();
+  expect(b.link.state().error).toBe("offline");
+  const calls: Socket[] = [], deaf = silent((s) => void calls.push(s)).listen(port, "127.0.0.1");
+  try {
+    const began = Date.now();
+    await b.link.beforeOpen(bob.id);
+    expect(Date.now() - began).toBeLessThan(1000);
+  } finally {
+    for (const s of calls) s.destroy();
+    deaf.close();
+  }
+});
+
+test("waiting for a workspace does not read all the data again and again", async () => {
+  const a = computer("desk"), b = computer("laptop", { patience: 900 });
+  await b.api.createProfile({ workspaceId: 1, email: "bob@example.com" });
+  const c = computer("host", { patience: 900 });
+  await connect(c, b);
+  void a;
+  const looks = vi.spyOn(c.deps.share, "list"), w = await theirs(c);
+  await b.link.stop(); // seen a moment ago, but silent now
+  looks.mockClear();
+  await expect(c.link.takeWorkspace(w.id)).rejects.toThrow();
+  expect(looks.mock.calls.length).toBeLessThan(4);
+});
+
+test("stopping waits for the work that is going on, so the data can be closed after it", async () => {
+  const a = computer("desk"), b = computer("laptop"), bob = await b.api.createProfile({ workspaceId: 1, email: "bob@example.com" });
+  chrome(b, bob.id, "one");
+  await connect(a, b);
+  put(join(b.place, String(bob.id), "Default/Network/Cookies"), "two".repeat(100_000));
+  b.link.closed(bob.id);
+  let done = false;
+  void b.link.sync().finally(() => (done = true));
+  await new Promise((r) => setTimeout(r, 5));
+  await b.link.stop();
+  await new Promise((r) => setImmediate(r));
+  expect(done).toBe(true);
+});
+
+test("a profile whose files stayed on a lost computer can be started anew, but only on purpose", async () => {
+  const a = computer("desk"), b = computer("laptop"), anna = await a.api.createProfile({ workspaceId: 1, email: "anna@example.com" });
+  chrome(a, anna.id, "there");
+  await connect(a, b);
+  const w = await theirs(b), copy = (await b.api.profiles(w.id))[0]!;
+  await b.link.takeWorkspace(w.id);
+  await b.link.forget(b.link.state().devices[0]!.id);
+  await expect(open(b, copy.id)).rejects.toThrow(no("files-away"));
+  await b.link.beforeOpen(copy.id, true);
+  b.link.starting(copy.id);
+  await open(b, copy.id);
+});
+
+test("computers are linked only when the key is on the disk, or a quick exit would lose the link", async () => {
+  let saved = () => {};
+  const ready = new Promise<void>((done) => (saved = done)), a = computer("desk", { ready: () => ready }), b = computer("laptop", { ready: () => ready });
+  let shown = false, asked = false;
+  const code = a.link.showCode().then((s) => ((shown = true), s));
+  const refused = b.link.join("127.0.0.1:9", "AAAAAAAA").catch(() => (asked = true));
+  await new Promise((r) => setTimeout(r, 300));
+  expect([shown, asked]).toEqual([false, false]);
+  saved();
+  expect((await code).code).not.toBeNull();
+  await refused;
 });

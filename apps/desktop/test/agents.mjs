@@ -12,8 +12,9 @@ const web = createServer((_, res) => res.writeHead(200, { "content-type": "text/
 await new Promise((done) => web.listen(0, "127.0.0.1", done));
 const url = `http://127.0.0.1:${web.address().port}/`;
 const dir = mkdtempSync(join(tmpdir(), "bm-agents-"));
-process.env.BM_CHROME_ARGS = "--window-position=-3000,-3000|about:blank";
-const blocker = existsSync(join(import.meta.dirname, "../adblock/manifest.json"));
+const blocker = existsSync(join(import.meta.dirname, "../adblock/manifest.json")) && !process.env.BM_NO_BLOCKER;
+// The list of extensions can only be read through a port, so with the blocker this check opens one itself.
+process.env.BM_CHROME_ARGS = `--window-position=-3000,-3000|${blocker ? "--remote-debugging-port=0|" : ""}about:blank`;
 try {
   await run(dir, async (evaluate) => {
     await evaluate("bm.api.createProfile({ workspaceId: 1, email: 'anna@example.com' })");
@@ -47,6 +48,7 @@ try {
     const { picture } = await use("page_screenshot", { tab });
     assert.equal(picture.mimeType, "image/jpeg");
     assert(Buffer.from(picture.data, "base64").length > 2000);
+    assert.equal(existsSync(join(dir, "profiles/1/DevToolsActivePort")), blocker, "Chrome must have no port of its own");
     if (blocker) {
       const [debug, path] = readFileSync(join(dir, "profiles/1/DevToolsActivePort"), "utf8").split("\n");
       const ws = new WebSocket(`ws://127.0.0.1:${debug}${path}`);

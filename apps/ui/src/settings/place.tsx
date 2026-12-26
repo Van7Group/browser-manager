@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Place } from "@browser-manager/core";
+import type { OldFolder, Place } from "@browser-manager/core";
 import { Row, Switch } from "../app/parts.tsx";
 import { errorCode, useApp } from "../app/state.tsx";
 import { t } from "../i18n/i18n.ts";
@@ -39,6 +39,44 @@ export function FolderRow({ name, keeper: { place, moving, pick } }: { name: str
     <Row name={name} desc={moving ? t("place.moving") : place?.dir}>
       <button type="button" className="set-btn" disabled={moving} onClick={() => void pick()}>{t("place.pick")}</button>
     </Row>
+  );
+}
+
+export function CopyRow() {
+  const { bm: { desktop }, act, ui } = useApp();
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    if (await act(desktop.saveCopy())) ui.toast(t("copy.done"));
+    setBusy(false);
+  };
+  return <Row name={t("copy.name")} desc={t("copy.text")}><button type="button" className="set-btn" disabled={busy} onClick={() => void save()}>{t("copy.save")}</button></Row>;
+}
+
+/** Absent when every folder belongs to a profile. */
+export function OldFolders() {
+  const { bm: { desktop }, act, ui } = useApp();
+  const [list, setList] = useState<OldFolder[]>([]);
+  const load = useCallback(async () => setList((await act(desktop.oldFolders())) ?? []), [act, desktop]);
+  useEffect(() => void load(), [load]);
+  if (!list.length) return null;
+  const drop = async ({ id, name, used }: OldFolder) => {
+    const what = t("old.folder", { id, size: size(used) });
+    if (!(await ui.confirm({ title: t("old.ask"), text: t("old.askText", { name: name ? `${name}. ${what}` : what }), yes: t("old.yes") }))) return;
+    await act(desktop.trashFolder(id));
+    await load();
+  };
+  return (
+    <>
+      <div className="theme-tools"><b>{t("old.title")}</b></div>
+      <p className="sub">{t("old.text")}</p>
+      <div className="set-group">
+        {list.map((f) => {
+          const what = t("old.folder", { id: f.id, size: size(f.used) });
+          return <Row key={f.id} name={f.name || what} desc={f.name ? what : undefined}><button type="button" className="set-btn" aria-label={`${t("delete")}: ${f.name || what}`} onClick={() => void drop(f)}>{t("delete")}</button></Row>;
+        })}
+      </div>
+    </>
   );
 }
 

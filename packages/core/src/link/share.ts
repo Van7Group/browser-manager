@@ -115,6 +115,10 @@ export function createShare(store: Store, key: () => Buffer | null, me: () => st
         return { ...markOf(w), version: Number(w.version) + 1 };
       }));
     },
+    /** Who has this workspace now. Quick: nothing is read or counted. */
+    home(uid: string): string {
+      return markOf(find(uid)).home;
+    },
     read(uid: string): SharedWorkspace {
       return atomic(db, () => { const w = find(uid); return { ...markOf(w), ...content(w) }; });
     },

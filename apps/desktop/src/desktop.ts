@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { AppError, type Api, type Desktop } from "@browser-manager/core";
 import type { Agents } from "./agents/agents.ts";
 import type { Link } from "./link/link.ts";
@@ -17,17 +18,23 @@ interface Parts {
   updates: Updates;
   openPage(url: string): void;
   link: Link;
+  copySecret(text: string): Promise<void>;
+  /** Every profile in the data, also of other computers. */
+  profileIds(): Promise<number[]>;
+  askFile(): Promise<string | null>;
+  copyData(to: string): void;
+  trash(path: string): Promise<void>;
 }
 
-export function createDesktop({ chrome, place, autostart, agents, adblock, askFolder, updates, openPage, link }: Parts): Desktop {
+export function createDesktop({ chrome, place, autostart, agents, adblock, askFolder, updates, openPage, link, copySecret, profileIds, askFile, copyData, trash }: Parts): Desktop {
   function calm(): void {
     if (place.isMoving()) throw new AppError("moving", "the profiles are moving");
   }
   let known: string | null = null; // the folder chosen last, for the question about former profiles
   return {
-    async openProfile(id) {
+    async openProfile(id, anew) {
       if (place.isMoving()) throw new AppError("moving", "profiles are being moved");
-      await link.beforeOpen(id);
+      await link.beforeOpen(id, anew === true);
       await chrome.open(id);
     },
     closeProfile: (id) => chrome.close(id),
@@ -46,6 +53,22 @@ export function createDesktop({ chrome, place, autostart, agents, adblock, askFo
       else await place.move(to, chrome.inUse);
       return true;
     },
+    async saveCopy() {
+      const to = await askFile();
+      if (!to) return false;
+      copyData(to);
+      return true;
+    },
+    async oldFolders() {
+      calm();
+      return place.strays(await profileIds());
+    },
+    async trashFolder(id) {
+      calm();
+      if (!(await place.strays(await profileIds())).some((f) => f.id === id)) throw new AppError("invalid", "this folder belongs to a profile");
+      if (chrome.inUse(id)) throw new AppError("profile-open", "Chrome still uses this folder");
+      await trash(join(place.dir(), String(id)));
+    },
     autostart: async () => autostart.get(),
     setAutostart: async (on) => autostart.set(on),
     agents: async () => agents.state(),
@@ -60,6 +83,10 @@ export function createDesktop({ chrome, place, autostart, agents, adblock, askFo
     async installUpdate() {
       if (updates.state().installed) await updates.install();
       else if (updates.page) openPage(updates.page);
+    },
+    async copySecret(text) {
+      if (typeof text !== "string" || text.length > 100_000) throw new AppError("invalid", "text");
+      await copySecret(text);
     },
     onRunning: chrome.onChange,
     link: async () => link.state(),

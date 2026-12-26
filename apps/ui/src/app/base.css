@@ -245,11 +245,8 @@ svg { flex: none; }
 .settings-scroll .set-row > .set-select { max-width: 55%; }
 .settings-scroll .set-btn { min-height: 32px; }
 .settings-scroll .set-btn:not(.primary):hover, .set-select:hover { border-color: var(--faint); }
-.settings-scroll :is(.set-btn, .set-select, .key-input, .switch, button):focus-visible,
-.composer button:focus-visible { outline: 2px solid var(--dim); outline-offset: -2px; }
-.composer:focus-within { border-color: var(--faint); }
-.composer textarea { display: block; overflow-y: auto; }
-.settings-nav, .file-browser, .composer textarea, .model-results, .team-panel { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
+.settings-scroll :is(.set-btn, .set-select, .switch, button):focus-visible { outline: 2px solid var(--dim); outline-offset: -2px; }
+.settings-nav { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
 .key-input {
   width: 240px; background: var(--bubble); border: 1px solid var(--border2);
   border-radius: 8px; padding: 6px 10px; font-size: 13px; outline: none; flex: none;
@@ -294,4 +291,3 @@ svg { flex: none; }
   flex: 1; min-width: 0; text-align: left; color: inherit;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 0;
 }
-.app.no-motion *, .app.no-motion *::before, .app.no-motion *::after { transition: none !important; animation: none !important; }

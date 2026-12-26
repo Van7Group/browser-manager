@@ -82,14 +82,14 @@ test("a copy that differs is not trusted, the old folder keeps working and a sec
   expect(again.dir()).toBe(to);
 });
 
-test("folders of profiles deleted for good go away, later if the disk is absent now", () => {
+test("folders of profiles deleted for good go away, later if the disk is absent now", async () => {
   const place = openPlace(data), dir = place.dir();
   fill(dir);
   mkdirSync(join(dir, "2"));
   renameSync(dir, `${dir}-away`);
-  place.forget([1]);
+  await place.forget([1]);
   renameSync(`${dir}-away`, dir);
-  openPlace(data).forget([]);
+  await openPlace(data).forget([]);
   expect(readdirSync(dir).sort()).toEqual(["2", MARK]);
 });
 
@@ -187,4 +187,63 @@ test("a folder from before can be taken back after starting with an empty one", 
   place.back(fresh);
   expect(place.dir()).toBe(fresh);
   expect(() => place.back(data)).toThrow(code("invalid"));
+});
+
+test.each(["", "{", "null", "[]", '{"dir":5}'])("a spoiled record of the folder (%j) does not stop the program, and nothing empty is made in silence", async (text) => {
+  const to = join(top, "profiles elsewhere"), first = openPlace(data);
+  fill(first.dir());
+  await first.move(to);
+  writeFileSync(join(data, "place.json"), text);
+  const place = openPlace(data);
+  expect(() => place.dir()).toThrow(code("folder-missing"));
+  expect(readFileSync(join(data, "place.json.bad"), "utf8")).toBe(text);
+  expect(() => openPlace(data).dir()).toThrow(code("folder-missing")); // also at the next start
+  expect(existsSync(join(data, "profiles"))).toBe(false);
+  const other = join(top, "not ours");
+  mkdirSync(other);
+  await expect(place.move(other)).rejects.toThrow(code("folder-missing"));
+  await place.move(to); // the person shows where they are
+  expect(openPlace(data).dir()).toBe(to);
+  expect(existsSync(join(to, "1", "Default", "Cookies"))).toBe(true);
+});
+
+test("after a spoiled record an empty folder can be started on request", () => {
+  openPlace(data);
+  writeFileSync(join(data, "place.json"), "{");
+  const place = openPlace(data);
+  place.fresh(join(top, "new"));
+  expect(place.dir()).toBe(join(top, "new"));
+});
+
+test("nothing is measured while the profiles are moving", async () => {
+  let during: unknown;
+  const place = openPlace(data, { copied: () => void (during = place.info()) });
+  fill(place.dir());
+  await place.move(join(top, "big disk"));
+  expect(await during).toMatchObject({ moving: true, used: null, free: null });
+  expect((await place.info()).used).toBeGreaterThan(0);
+});
+
+test("big folders are removed without stopping the program", async () => {
+  const place = openPlace(data), dir = place.dir();
+  fill(dir);
+  const going = place.forget([1]);
+  expect(existsSync(join(dir, "1"))).toBe(true); // not at once
+  await going;
+  expect(existsSync(join(dir, "1"))).toBe(false);
+  expect(JSON.parse(readFileSync(join(data, "place.json"), "utf8")).forget).toEqual([]);
+});
+
+test("shows only folders that belong to no profile", async () => {
+  const place = openPlace(data), dir = place.dir();
+  fill(dir);
+  mkdirSync(join(dir, "2", "Default"), { recursive: true });
+  writeFileSync(join(dir, "2", "Default", "Preferences"), JSON.stringify({ profile: { name: "old@example.com" } }));
+  mkdirSync(join(dir, "3"));
+  mkdirSync(join(dir, "photos"));
+  writeFileSync(join(dir, "4"), "a file");
+  const size = readFileSync(join(dir, "2", "Default", "Preferences")).length;
+  expect(await place.strays([1])).toEqual([{ id: 2, name: "old@example.com", used: size }, { id: 3, name: "", used: 0 }]);
+  rmSync(join(dir, MARK));
+  await expect(place.strays([1])).rejects.toEqual(code("folder-missing"));
 });

@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, powerMonitor, safeStorage, session, shell, type WebFrameMain } from "electron";
-import { AppError, createLocalApi, createShare, openStore, type Api, type Store } from "@browser-manager/core";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell, type WebFrameMain } from "electron";
+import { AppError, copyStore, createLocalApi, createShare, openStore, type Api, type Store } from "@browser-manager/core";
 import { createAgents } from "./agents/agents.ts";
-import { createExtras, loadExtensions } from "./chrome/extensions.ts";
+import { openDoor } from "./chrome/door.ts";
+import { createExtras } from "./chrome/extensions.ts";
+import { writeSecret } from "./chrome/clipboard.ts";
 import { findChrome } from "./chrome/find.ts";
 import { createLauncher } from "./chrome/launcher.ts";
 import { chromeProcesses, chromeWindows, closeWindows } from "./chrome/win32.ts";
@@ -14,11 +16,14 @@ import { createCallHandler } from "./ipc.ts";
 import { createAutostart } from "./login.ts";
 import { openPlace } from "./place.ts";
 import { ORIGIN, serveUi } from "./protocol.ts";
+import { createSecretCopy } from "./secretCopy.ts";
+import { startTexts } from "./startTexts.ts";
 import { createTray } from "./tray.ts";
 import { dpapi } from "./chrome/dpapi.ts";
 import { createLink } from "./link/link.ts";
 import { createUpdates } from "./update.ts";
 import { openVault, type Vault } from "./vault.ts";
+import { createReviver, LEAST, readFrame, saveFrame, steady } from "./window.ts";
 import updateConfig from "../update.json" with { type: "json" };
 
 const here = import.meta.dirname;
@@ -54,6 +59,7 @@ function leave(): void {
 }
 
 let onHidden = async (): Promise<void> => {};
+let beforeEnd = async (): Promise<void> => {}; // the exchange with other computers uses the data, so it ends first
 
 function showWindow(): void {
   if (win?.isMinimized()) win.restore();
@@ -73,16 +79,32 @@ function finish(): void {
 }
 
 function openWindow(): void {
+  const { maximized, ...frame } = readFrame(dataDir, screen.getAllDisplays().map((d) => d.workArea));
   win = new BrowserWindow({
-    width: 1100, height: 750, minWidth: 720, minHeight: 520, show: false, frame: false, backgroundColor: "#ffffff",
+    ...frame, minWidth: LEAST.width, minHeight: LEAST.height, show: false, frame: false, backgroundColor: "#ffffff",
     webPreferences: { preload: join(here, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
+  const given = win.getNormalBounds();
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.webContents.on("will-attach-webview", (e) => e.preventDefault());
+  const load = () => void win?.loadURL(`${ORIGIN}/index.html`);
+  const broke = createReviver({
+    reload: load,
+    tell() {
+      if (!process.env.BM_HIDDEN) dialog.showErrorBox("Browser Manager", startTexts(app.getLocale()).page);
+      load();
+    },
+  });
+  win.webContents.on("render-process-gone", (_, { reason }) => {
+    console.error("the page is gone:", reason);
+    if (!quitting) broke(reason);
+  });
+  if (maximized && !process.env.BM_HIDDEN) win.once("show", () => win?.maximize()); // before that it would show itself
   if (!process.env.BM_HIDDEN && !process.argv.includes("--hidden")) win.once("ready-to-show", () => win?.show());
   saved = false;
   win.on("close", (e) => {
+    saveFrame(dataDir, steady(frame, given, win!.getNormalBounds()), win!.isMaximized());
     if (saved) return;
     e.preventDefault(); // Alt F4 and the taskbar: let the page write the text being typed, it answers with "close", or "stay" to ask the person first
     win?.webContents.send("bm:closing");
@@ -92,13 +114,13 @@ function openWindow(): void {
   win.on("query-session-end", () => win?.webContents.send("bm:save")); // Windows may be shutting down, but can still change its mind
   win.on("session-end", () => (quitting = true));
   win.on("closed", () => (win = null));
-  void win.loadURL(`${ORIGIN}/index.html`);
+  load();
 }
 
 function start(): void {
   store = openStore(join(dataDir, "data.db"));
   const place = openPlace(dataDir);
-  void place.tidy();
+  void place.tidy().then(() => place.forget([])).catch((e: Error) => console.error("old folders:", e.message));
   let vault: Vault | null = null;
   try {
     vault = openVault(dataDir, safeStorage);
@@ -111,14 +133,16 @@ function start(): void {
     dir: dataDir, agentSource: join(here, "extension"),
     blockerSource: join(here, "../adblock"),
   });
-  const wanted = new Map<number, string[]>(); // extensions for the profile that is being started
   const chrome = createLauncher({
     processes: chromeProcesses, windows: chromeWindows, closeWindows, findChrome,
-    start(exe, args) {
+    start(exe, args, extensions) {
+      const door = extensions.length ? openDoor() : null;
       // Its own working folder: a portable copy of this program is unpacked into a folder that must be free to disappear.
-      const child = spawn(exe, args, { cwd: dirname(exe), detached: true, stdio: "ignore" });
+      const child = spawn(exe, door ? [...args, "--remote-debugging-pipe"] : args, { cwd: dirname(exe), detached: true, stdio: door?.stdio ?? "ignore" });
       child.on("error", (e) => console.error("Chrome did not start:", e.message));
       child.unref();
+      door?.started();
+      door?.load(extensions).catch((e: Error) => console.error("extensions:", e.message));
     },
   }, {
     dir: place.dir, path: place.path,
@@ -128,14 +152,8 @@ function start(): void {
       const { on, extension, port } = agents.state();
       const blocker = (await local.settings()).adblock === true ? extras.blocker() : null;
       const folders = [...(on && extension && port ? [extras.agent(id, port, agents.token(id))] : []), ...(blocker ? [blocker] : [])];
-      wanted.set(id, folders);
       link.starting(id);
-      // Only an extension needs this door into Chrome, so without one it stays closed.
-      return { name: email, args: [...(folders.length ? ["--remote-debugging-port=0"] : []), ...(process.env.BM_CHROME_ARGS?.split("|") ?? [])] };
-    },
-    started(id, dir) {
-      const folders = wanted.get(id) ?? [];
-      if (folders.length) loadExtensions(dir, folders).catch((e: Error) => console.error("extensions:", e.message));
+      return { name: email, args: process.env.BM_CHROME_ARGS?.split("|") ?? [], extensions: folders };
     },
   });
   const api: Api = {
@@ -158,8 +176,8 @@ function start(): void {
   });
   void agents.start().catch((e: Error) => console.error("agents:", e.message));
   const link = createLink({
-    dir: dataDir, name: hostname(), key, share: createShare(store, key, () => link.id()), dpapi,
-    place: place.dir, used: () => (place.isMoving() ? () => true : chrome.used()), hold: chrome.hold, gone: place.forget,
+    dir: dataDir, name: hostname(), key, ready: async () => vault?.ready, share: createShare(store, key, () => link.id()), dpapi,
+    place: place.dir, used: () => (place.isMoving() ? () => true : chrome.used()), hold: chrome.hold, awaited: chrome.awaited, gone: (ids) => void place.forget(ids).catch((e: Error) => console.error("old folders:", e.message)),
     changed: () => win?.webContents.send("bm:change", "all"),
     ...(process.env.BM_LINK_PORT ? { port: Number(process.env.BM_LINK_PORT) } : {}),
   });
@@ -172,7 +190,6 @@ function start(): void {
     used = now;
   });
   void link.start();
-  app.on("will-quit", () => void link.stop());
   const updates = createUpdates({
     dir: dataDir, version: app.getVersion(), config: updateConfig,
     installed: app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE,
@@ -183,14 +200,30 @@ function start(): void {
       child.unref();
     },
   });
+  const copySecret = createSecretCopy({
+    read: () => clipboard.readText(), clear: () => clipboard.clear(),
+    write(text) {
+      try { writeSecret(text); } catch (e) { console.error("clipboard:", (e as Error).message); return clipboard.writeText(text); }
+    },
+  });
+  beforeEnd = async () => void (await Promise.allSettled([link.stop(), copySecret.end()]));
   const desktop = createDesktop({
-    chrome, place, agents, updates, link,
+    chrome, place, agents, updates, link, copySecret,
     openPage: (url) => void shell.openExternal(url),
     adblock: {
       get: async () => (extras.hasBlocker() ? (await local.settings()).adblock === true : null),
       set: (on) => api.updateSettings({ adblock: on === true }),
     },
     autostart: createAutostart(app, process.env.PORTABLE_EXECUTABLE_FILE ?? process.execPath, app.isPackaged && !process.env.BM_DATA_DIR),
+    profileIds: async () => (await Promise.all((await local.workspaces()).map((w) => local.profiles(w.id)))).flat().map((p) => p.id),
+    copyData: (to) => copyStore(store!, to),
+    trash: (path) => shell.trashItem(path),
+    async askFile() {
+      if (process.env.BM_SAVE) return process.env.BM_SAVE;
+      const day = new Date().toLocaleDateString("sv"); // 2026-12-26
+      const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath("documents"), `Browser Manager ${day}.db`), filters: [{ name: "Browser Manager", extensions: ["db"] }] });
+      return filePath || null;
+    },
     async askFolder() {
       if (process.env.BM_PICK) return process.env.BM_PICK; // a dialog of Windows cannot be answered by a test
       const { filePaths } = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"] });
@@ -244,9 +277,16 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", showWindow);
   app.on("window-all-closed", () => app.quit());
-  app.on("will-quit", () => {
+  let ended = false;
+  app.on("will-quit", (e) => {
+    if (ended) return;
+    e.preventDefault();
+    ended = true;
     tray?.destroy();
-    store?.close();
+    void beforeEnd().catch((x: Error) => console.error("link:", x.message)).finally(() => {
+      store?.close();
+      app.quit();
+    });
   });
   void app.whenReady().then(() => {
     try {
@@ -255,8 +295,8 @@ else {
       const newer = (e as { code?: string }).code === "newer-data";
       console.error(e);
       if (!process.env.BM_HIDDEN) dialog.showErrorBox("Browser Manager", newer
-        ? "This data was saved by a newer version. Please update the program. Nothing was changed."
-        : `Could not open the data folder. Nothing was changed.\n\n${dataDir}\n${(e as Error).message}`);
+        ? startTexts(app.getLocale()).newer
+        : `${startTexts(app.getLocale()).folder}\n\n${dataDir}\n${(e as Error).message}`);
       app.exit(1);
     }
   });

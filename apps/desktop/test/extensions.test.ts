@@ -25,7 +25,7 @@ afterEach(async () => {
 
 test("agents are off until the person switches them on", async () => {
   await agents.start();
-  expect(agents.state()).toEqual({ on: false, port: null, error: null, extension: true, api: false });
+  expect(agents.state()).toEqual({ on: false, port: null, error: null, extension: true, api: false, kept: [] });
   const state = await agents.set({ on: true });
   expect(state).toMatchObject({ on: true, error: null, port: expect.any(Number) });
   const ask = (key: string) => fetch(`http://127.0.0.1:${state.port}/mcp`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' }).then((r) => r.status);

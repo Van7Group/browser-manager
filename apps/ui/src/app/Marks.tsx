@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties } from "react";
 import { X } from "lucide-react";
-import { t } from "../i18n/i18n.ts";
+import { colorName } from "./colors.ts";
 import { fit, under } from "./Menu.tsx";
 
 /** Colors for profiles. */
@@ -22,9 +22,17 @@ export function ColorPick({ value, colors, label, onPick, onAlt, className = "" 
       {place && <>
         <div className="ctx-backdrop" onMouseDown={(e) => { e.stopPropagation(); close(); }} onClick={(e) => e.stopPropagation()} />
         <div className="ctx-menu colors" role="menu" style={{ "--cols": width, left: place.x, top: place.y } as CSSProperties} onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
+          onKeyDown={(e) => {
+            if (e.key === "Escape") { e.stopPropagation(); return close(); }
+            if (e.key === "Tab") return e.preventDefault();
+            const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: width, ArrowUp: -width }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            const all = [...e.currentTarget.querySelectorAll("button")];
+            all[all.indexOf(document.activeElement as HTMLButtonElement) + step]?.focus();
+          }}>
           {colors.map((c, i) => (
-            <button key={c} type="button" role="menuitem" autoFocus={i === 0} className={`swatch${c ? "" : " none"}${c === value ? " on" : ""}`} style={c ? { background: c } : undefined} aria-label={c || t("color.0")} title={c ? undefined : t("color.0")}
+            <button key={c} type="button" role="menuitem" autoFocus={colors.includes(value) ? c === value : i === 0} className={`swatch${c ? "" : " none"}${c === value ? " on" : ""}`} style={c ? { background: c } : undefined} aria-label={colorName(c)} title={colorName(c)}
               onClick={() => { close(); if (c !== value) onPick(c); }}>{!c && <X size={12} />}</button>
           ))}
         </div>

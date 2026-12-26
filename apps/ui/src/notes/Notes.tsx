@@ -9,10 +9,30 @@ import { currentLang, t } from "../i18n/i18n.ts";
 import { found } from "../list/matches.ts";
 import { SearchBox } from "../list/List.tsx";
 
+const EMPTY = { title: "", body: "", color: "" };
+/** A new note that is not saved yet survives a look at another page and a restart. */
+function useDraft(workspace: number) {
+  const key = `bm.draft.${workspace}`;
+  const [form, set] = useState(() => {
+    try {
+      return { ...EMPTY, ...(JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<typeof EMPTY>) };
+    } catch {
+      return EMPTY;
+    }
+  });
+  return [form, (next: typeof EMPTY) => {
+    set(next);
+    try {
+      if (next.title || next.body) localStorage.setItem(key, JSON.stringify(next));
+      else localStorage.removeItem(key);
+    } catch { /* no room: the note is still on the screen */ }
+  }] as const;
+}
+
 export function NotesPage() {
   const { api, act, ui, workspace, query, remove } = useApp();
   const [notes, setNotes] = useState<Note[] | null>(null);
-  const [form, setForm] = useState({ title: "", body: "", color: "" });
+  const [form, setForm] = useDraft(workspace.id);
   const own = workspace.home === null;
   useEffect(() => {
     let turn = 0, gone = false;

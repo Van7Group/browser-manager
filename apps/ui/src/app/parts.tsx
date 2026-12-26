@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
 import type { Category, Profile } from "@browser-manager/core";
-import { t, type Key } from "../i18n/i18n.ts";
 import { X } from "lucide-react";
+import { colorName } from "./colors.ts";
 import { readInk } from "./ink.ts";
 import { isOpen, useApp } from "./state.tsx";
 
 export const COLORS = ["", "#4f83cc", "#4c9a6a", "#c7893a", "#c65d5d", "#8a6fc4"];
-const TILES = ["#5b7fb8", "#4c8f73", "#b0713f", "#8b6bb3", "#b45f73", "#4b8a9c", "#7d8450"];
+export const TILES = ["#5b7fb8", "#4c8f73", "#b0713f", "#8b6bb3", "#b45f73", "#4b8a9c", "#7d8450"];
 export const tileColor = (n: number) => TILES[n % TILES.length]!;
 export const nextColor = (color: string) => COLORS[1 + ((COLORS.indexOf(color) + 5) % 5)]!;
 
@@ -35,7 +35,7 @@ export function Avatar({ profile: p }: { profile: Profile }) {
 
 /** Colors in a line, one click each. */
 export function Dots({ value, colors, onPick }: { value: string; colors: string[]; onPick: (color: string) => void }) {
-  return <div className="dots">{colors.map((c) => <button key={c} type="button" className={value === c ? "on" : ""} aria-pressed={value === c} aria-label={c || t("color.0")} title={c ? undefined : t("color.0")} style={{ background: c || "transparent" }} onClick={() => onPick(c)}>{!c && <X size={11} color="var(--faint)" />}</button>)}</div>;
+  return <div className="dots">{colors.map((c) => <button key={c} type="button" className={value === c ? "on" : ""} aria-pressed={value === c} aria-label={colorName(c)} title={colorName(c)} style={{ background: c || "transparent" }} onClick={() => onPick(c)}>{!c && <X size={11} color="var(--faint)" />}</button>)}</div>;
 }
 
 export function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) {

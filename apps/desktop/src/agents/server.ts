@@ -40,6 +40,7 @@ export async function startAgentServer(o: Options): Promise<AgentServer> {
     });
   });
   server.requestTimeout = 60_000;
+  const sessions = new Set<string>(); // given out since the start; a client with an older one is told to begin again
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = req.url ?? "", { host = "", origin } = req.headers;
@@ -55,16 +56,26 @@ export async function startAgentServer(o: Options): Promise<AgentServer> {
     }
     if (!same(token, o.key())) throw new Refuse(401, "wrong key");
     if (path === "/mcp") {
-      const agent = `mcp ${req.headers["mcp-session-id"] ?? "unknown"}`;
+      const id = String(req.headers["mcp-session-id"] ?? ""), agent = `mcp ${id}`;
       if (req.method === "DELETE") {
+        sessions.delete(id);
         o.bye(agent);
         return send(res, 200, {});
       }
       if (req.method !== "POST") throw new Refuse(405, "use POST");
-      const message = await body(req, SMALL);
-      const { reply, session } = await answerMcp(message, o.tools, (name, args) => use(name, args, agent));
-      if (session) res.setHeader("mcp-session-id", session);
-      return send(res, reply ? 200 : 202, reply);
+      const given = await body(req, SMALL, true), list = Array.isArray(given) ? given : [given];
+      if (!list.length || list.length > 50) throw new Refuse(400, "from 1 to 50 messages are expected");
+      if (list.some((m) => m?.method === "tools/call") && !sessions.has(id)) throw new Refuse(id ? 404 : 400, "call initialize first and send its mcp-session-id");
+      const replies: object[] = [];
+      for (const message of list) {
+        const { reply, session } = await answerMcp(message ?? {}, o.tools, (name, args) => use(name, args, agent));
+        if (session) {
+          sessions.add(session);
+          res.setHeader("mcp-session-id", session);
+        }
+        if (reply) replies.push(reply);
+      }
+      return send(res, replies.length ? 200 : 202, Array.isArray(given) && replies.length ? replies : replies[0] ?? null);
     }
     if (path.startsWith("/api/") && o.apiOn()) {
       if (req.method !== "POST") throw new Refuse(405, "use POST");
@@ -129,7 +140,7 @@ function send(res: ServerResponse, status: number, value: object | null): void {
   res.end(value ? JSON.stringify(value) : undefined);
 }
 
-function body(req: IncomingMessage, limit: number): Promise<Record<string, any>> {
+function body(req: IncomingMessage, limit: number, lists = false): Promise<Record<string, any>> {
   return new Promise((done, fail) => {
     const parts: Buffer[] = [];
     let size = 0;
@@ -145,7 +156,7 @@ function body(req: IncomingMessage, limit: number): Promise<Record<string, any>>
     req.on("end", () => {
       try {
         const value = JSON.parse(Buffer.concat(parts).toString("utf8") || "{}");
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+        if (!value || typeof value !== "object" || (Array.isArray(value) && !lists)) throw new Error();
         done(value);
       } catch {
         fail(new Refuse(400, "a JSON object is expected"));

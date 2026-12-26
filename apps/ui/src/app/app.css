@@ -65,7 +65,8 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary); 
 .alist { max-height: min(340px, 46vh); overflow-y: auto; margin: 10px -8px 0; scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
 .modal label.aitem { display: flex; align-items: center; gap: 11px; padding: 6px 8px; margin: 0; border-radius: 8px; color: var(--text); }
 .aitem:hover { background: var(--hover); }
-.aitem > span:last-child { min-width: 0; }
+.aitem > span:nth-of-type(2) { min-width: 0; flex: 1; }
+.open-now { flex: none; padding: 2px 8px; border-radius: 99px; font-size: 11.5px; font-style: normal; font-weight: 600; color: var(--success); background: color-mix(in srgb, var(--success) 15%, transparent); }
 .aitem b, .aitem small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 13.5px; }
 .aitem small { color: var(--dim); font-size: 12px; font-weight: 400; }
 .err { color: var(--danger) !important; min-height: 20px; margin-top: 8px; font-size: 13px; }
@@ -195,3 +196,11 @@ textarea.field.tall { min-height: 220px; margin: 10px 0 0; }
 .app.hosted { grid-template-rows: 1fr; height: 100%; padding-top: 6px; }
 [data-mode="dark"] .ink-dark { background: #f4f4f2; padding: 2px; } [data-mode="light"] .ink-light { background: #26272b; padding: 2px; }
 :root[data-mode="dark"] { color-scheme: dark; } :root[data-mode="light"] { color-scheme: light; }
+.with-menu { position: relative; } .with-menu .more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); height: 22px; opacity: 0; background: var(--bubble); }
+.with-menu:hover .more, .with-menu .more:focus-visible { opacity: 1; } .with-menu:hover .count, .with-menu:has(.more:focus-visible) .count { visibility: hidden; }
+/* A finger does not hover: what appears under the mouse is always there. */
+@media (hover: none) {
+  .keys.pencil, .quiet-acts, .with-menu .more { opacity: 1; } .row .swatch.none { visibility: visible; }
+  .with-menu .count { margin-right: 28px; } .with-menu:hover .count { visibility: visible; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

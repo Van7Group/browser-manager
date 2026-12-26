@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, vi } from "vitest";
-import { AppError, createLocalApi, openStore, type AgentsChange, type AgentsState, type Api, type Desktop, type LinkState, type UpdateState, type Place, type RunningProfile, type Store } from "@browser-manager/core";
+import { AppError, createLocalApi, openStore, type AgentsChange, type AgentsState, type Api, type Desktop, type LinkState, type OldFolder, type UpdateState, type Place, type RunningProfile, type Store } from "@browser-manager/core";
 import { App } from "../src/app/App.tsx";
 
 const stores: Store[] = [];
@@ -46,19 +46,20 @@ export function makeDesktop() {
   let tell: (list: RunningProfile[]) => void = () => {};
   let list: RunningProfile[] = [];
   const place: Place = { dir: "D:\\Browser Manager\\profiles", ok: true, used: 18e9, free: 412e9, moving: false, left: null };
-  const agents: AgentsState = { on: false, port: null, error: null, extension: true, api: false };
+  const agents: AgentsState = { on: false, port: null, error: null, extension: true, api: false, kept: [] };
   let tellLink: (s: LinkState) => void = () => {};
   const link: LinkState = { role: "none", name: "DESK", addresses: ["192.168.1.5"], port: 17820, code: null, asking: null, waiting: null, devices: [], pending: 0, failed: [], unfetched: 0, fetching: [], names: {}, error: null };
   const setLink = (change: Partial<LinkState>) => act(() => { Object.assign(link, change); tellLink({ ...link }); });
   const desktop = {
-    updates: vi.fn(async (): Promise<UpdateState> => ({ configured: false, version: "0.1.0", installed: true, latest: null })),
-    checkUpdate: vi.fn(async (): Promise<UpdateState> => ({ configured: true, version: "0.1.0", installed: true, latest: null })), installUpdate: vi.fn(async () => {}),
-    openProfile: vi.fn(async (_: number) => {}), closeProfile: vi.fn(async (_: number) => {}),
+    updates: vi.fn(async (): Promise<UpdateState> => ({ configured: false, version: "0.1.0", installed: true, latest: null, progress: null })),
+    checkUpdate: vi.fn(async (): Promise<UpdateState> => ({ configured: true, version: "0.1.0", installed: true, latest: null, progress: null })), installUpdate: vi.fn(async () => {}),
+    openProfile: vi.fn(async (_: number, __?: boolean) => {}), copySecret: vi.fn(async (_: string) => {}), closeProfile: vi.fn(async (_: number) => {}),
     running: async () => list, avatars: async () => ({}),
     place: vi.fn(async () => ({ ...place })), movePlace: vi.fn(async (_?: { fresh?: boolean; back?: boolean }) => true),
+    saveCopy: vi.fn(async () => true), oldFolders: vi.fn(async (): Promise<OldFolder[]> => []), trashFolder: vi.fn(async (_: number) => {}),
     autostart: vi.fn(async (): Promise<boolean | null> => false), setAutostart: vi.fn(async (_: boolean) => {}),
     agents: vi.fn(async (): Promise<AgentsState> => ({ ...agents })),
-    setAgents: vi.fn(async (c: AgentsChange): Promise<AgentsState> => ({ ...Object.assign(agents, c, c.on === undefined ? {} : { port: c.on ? 17840 : null }) })),
+    setAgents: vi.fn(async (c: AgentsChange): Promise<AgentsState> => ({ ...Object.assign(agents, c, c.free ? { kept: [] } : {}, c.on === undefined ? {} : { port: c.on ? 17840 : null }) })),
     agentKey: vi.fn(async () => "demo-key-1"), newAgentKey: vi.fn(async () => "demo-key-2"), agentSetup: async () => "demo setup",
     adblock: vi.fn(async (): Promise<boolean | null> => null), setAdblock: vi.fn(async (_: boolean) => {}),
     onRunning: (cb: typeof tell) => { tell = cb; return () => {}; },

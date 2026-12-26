@@ -1,4 +1,5 @@
-import { existsSync, rmSync, statSync } from "node:fs";
+import { existsSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AppError } from "./types.ts";
 
@@ -149,4 +150,25 @@ export function openStore(file: string): Store {
     throw e;
   }
   return { db, path: file, close: () => void (db.isOpen && db.close()) };
+}
+
+/** One file with everything that is stored now. It appears under its name only when it is whole. */
+export function copyStore({ db, path }: Store, to: string): void {
+  const folder = (file: string) => realpathSync.native(dirname(file)).toLowerCase();
+  if (folder(to) === folder(path)) throw new AppError("data-here", "the data itself is here");
+  const part = `${to}.part`;
+  rmSync(part, { force: true });
+  try {
+    db.prepare("VACUUM INTO ?").run(part);
+    const copy = new DatabaseSync(part);
+    try {
+      const [answer] = copy.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
+      if (answer?.integrity_check !== "ok") throw new Error("the copy is damaged");
+    } finally {
+      copy.close();
+    }
+    renameSync(part, to);
+  } finally {
+    rmSync(part, { force: true });
+  }
 }

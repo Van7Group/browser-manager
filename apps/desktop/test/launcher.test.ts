@@ -132,17 +132,16 @@ test("the name is added without touching other settings, and an unreadable file 
   expect(readFileSync(file, "utf8")).toBe('{"half":');
 });
 
-test("extensions are given only to a Chrome that was really started, and an old port file is not trusted", async () => {
-  const seen: number[] = [], port = join(root, "4", "DevToolsActivePort");
-  mkdirSync(join(root, "4"));
-  writeFileSync(port, "9222\n/old");
-  const chrome = createLauncher(system, { dir: () => root, path: () => root, prepare: async () => ({ name: "x", args: [] }), started: (id) => void seen.push(id) });
+test("extensions are given only to a Chrome that was really started, and no port is opened for them", async () => {
+  const seen: string[][] = [];
+  const watched = { ...system, start: (exe: string, args: string[], extensions: string[]) => { seen.push(extensions); system.start(exe, args, extensions); } };
+  const chrome = createLauncher(watched, { dir: () => root, path: () => root, prepare: async () => ({ name: "x", args: [], extensions: ["helper"] }) });
   await run(chrome.open(4));
-  expect(existsSync(port)).toBe(false);
   [...pids.values()][0]!.titles = ["Music"];
   await run(chrome.open(4));
   expect(starts).toHaveLength(2);
-  expect(seen).toEqual([4]);
+  expect(seen).toEqual([["helper"], []]);
+  expect(starts.flat().join(" ")).not.toContain("remote-debugging");
 });
 
 test("when Windows cannot be asked, files are treated as being in use", () => {
@@ -153,4 +152,20 @@ test("when Windows cannot be asked, files are treated as being in use", () => {
 test("a Chrome that never shows a window is not reported as opened", async () => {
   onStart = (id) => void pids.set(nextPid++, { id, titles: [] });
   expect(await run(make().open(4), 62_000)).toMatchObject({ code: "chrome-failed" });
+});
+
+test("while its files are being read a profile is shown as opening, and the reader is told that a person waits", async () => {
+  const chrome = make();
+  let done = () => {};
+  const work = chrome.hold(4, () => new Promise<void>((r) => (done = r)));
+  expect(chrome.awaited(4)).toBe(false);
+  const opening = chrome.open(4), again = chrome.open(4);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(chrome.running()).toEqual([{ id: 4, state: "opening" }]);
+  expect([chrome.awaited(4), chrome.awaited(5), starts.length]).toEqual([true, false, 0]);
+  done();
+  await work;
+  await run(Promise.all([opening, again]));
+  expect(starts).toHaveLength(1);
+  expect(chrome.awaited(4)).toBe(false);
 });

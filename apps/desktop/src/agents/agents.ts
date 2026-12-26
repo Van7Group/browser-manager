@@ -57,7 +57,7 @@ export function createAgents({ api, desktop, dir, safe, ports = PORTS }: Deps) {
     server = null;
     await old?.stop();
   }
-  const state = (): AgentsState => ({ ...now, port: server?.port ?? null, error: server ? null : error });
+  const state = (): AgentsState => ({ ...now, port: server?.port ?? null, error: server ? null : error, kept: leases.kept() });
   /** One change after another: two quick presses must not start two servers. */
   let last: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
@@ -77,6 +77,7 @@ export function createAgents({ api, desktop, dir, safe, ports = PORTS }: Deps) {
       if (now.on) await listen([Number(s.agentsPort) || ports[0]!]);
     }),
     set: (change: AgentsChange) => inTurn(async () => {
+      if (change?.free === true) leases.clear();
       for (const key of ["on", "extension", "api"] as const) if (typeof change?.[key] === "boolean") now[key] = change[key];
       if (now.on && !server) {
         const chosen = Number((await api.settings()).agentsPort) || 0;

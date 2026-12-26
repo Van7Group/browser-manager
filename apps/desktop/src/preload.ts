@@ -13,9 +13,9 @@ const METHODS = [
 ] as const satisfies (keyof Api)[];
 
 const DESKTOP = [
-  "openProfile", "closeProfile", "running", "avatars", "place", "movePlace", "autostart", "setAutostart",
+  "openProfile", "closeProfile", "running", "avatars", "place", "movePlace", "saveCopy", "oldFolders", "trashFolder", "autostart", "setAutostart",
   "agents", "setAgents", "agentKey", "newAgentKey", "agentSetup", "adblock", "setAdblock",
-  "updates", "checkUpdate", "installUpdate",
+  "updates", "checkUpdate", "installUpdate", "copySecret",
   "link", "linkCode", "linkCancel", "linkAllow", "linkJoin", "linkForget", "linkAddress", "takeWorkspace",
 ] as const satisfies (keyof Desktop)[];
 

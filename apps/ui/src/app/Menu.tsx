@@ -44,6 +44,13 @@ export function fit(at: { x: number; y: number }, width: number, height: number)
   return { x: one(at.x, innerWidth, width), y: one(at.y, innerHeight, height) };
 }
 
+/** The same list with one item moved a step up or down. */
+export function swap<T>(list: T[], item: T, by: 1 | -1): T[] {
+  const next = [...list], at = next.indexOf(item), other = next[at + by];
+  if (at >= 0 && other !== undefined) [next[at], next[at + by]] = [other, item];
+  return next;
+}
+
 /** Where a menu opened by a button should appear. */
 export const under = (el: Element) => {
   const r = el.getBoundingClientRect();

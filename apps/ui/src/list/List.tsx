@@ -1,7 +1,8 @@
-import { GripVertical, KeyRound, List as ListIcon, PencilLine, Plus, RefreshCw, Search, UserPlus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, KeyRound, List as ListIcon, PencilLine, Plus, RefreshCw, Search, UserPlus, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { Profile } from "@browser-manager/core";
 import { ColorPick, MARKS } from "../app/Marks.tsx";
+import { under } from "../app/Menu.tsx";
 import { Avatar, Letter } from "../app/parts.tsx";
 import { isBusy, isOpen, useApp } from "../app/state.tsx";
 import { Assign } from "../dialogs/Assign.tsx";
@@ -47,6 +48,13 @@ export function List() {
     await app.renew();
     setTurning(false);
   };
+  const order = (p: Profile, el: Element) => {
+    const at = shown!.findIndex((x) => x.id === p.id);
+    ui.menu(under(el), [
+      ...(at > 0 ? [{ text: t("up"), icon: <ArrowUp size={14} />, run: () => app.step(p.id, -1) }] : []),
+      ...(at < shown!.length - 1 ? [{ text: t("down"), icon: <ArrowDown size={14} />, run: () => app.step(p.id, 1) }] : []),
+    ]);
+  };
   const drop = (e: DragEvent, p: Profile) => {
     e.preventDefault();
     if (dragged.current !== null) app.place(dragged.current, p.id);
@@ -80,7 +88,10 @@ export function List() {
               onDragOver={(e) => { if (dragged.current === null) return; e.preventDefault(); if (over !== p.id) setOver(p.id); }}
               onDrop={(e) => drop(e, p)}
               onDragEnd={() => { dragged.current = null; setOver(null); }}>
-              <span className="grip" title={searching || only ? undefined : t("list.drag")}><GripVertical size={14} /></span>
+              {searching || only ? <span className="grip"><GripVertical size={14} /></span>
+                // Not a real button: a line is not always dragged by one.
+                : <span className="grip" role="button" tabIndex={0} title={t("list.drag")} aria-label={t("order", { name: p.email })} aria-haspopup="menu" onClick={(e) => order(p, e.currentTarget)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); order(p, e.currentTarget); } }}><GripVertical size={14} /></span>}
               <span className="num">#{p.id}</span>
               <ColorPick value={color} colors={MARKS} label={t("p.color", { name: p.email })} onPick={(c) => paint(p, c)} onAlt={() => isolate(p)} />
               <Avatar profile={p} />
